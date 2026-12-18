@@ -11,6 +11,6 @@
 
 保留已关闭历史，交付前对照已接受文本、检查索引、状态标记与证据。
 
-## 草案
+## 已接受
 
-- [验证 PlayCover iOS 简中本地化路径](proposed/2026-12-19-playcover-localization/proposal.md) — 待审，优先验证官方自定义语言接口、文本与字体兼容性及回退。
+- [适配 PlayCover iOS 1.121.1 简中资源](proposed/2026-12-19-playcover-localization/proposal.md) — 双平台构建和独立宿主验证通过，真实游戏显示待验证。
