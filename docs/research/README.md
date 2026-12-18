@@ -13,4 +13,4 @@
 
 ## 主题
 
-- [上游语言资源与 iOS 可行性](upstream-localization/README.md) — 发行档案、iOS 加载路径、平台限制与宿主测试。
+- [上游语言资源与 iOS 可行性](upstream-localization/README.md) — 发行档案、iOS 加载路径、纯资源可行性与宿主验证。

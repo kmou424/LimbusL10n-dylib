@@ -1,48 +1,73 @@
 #import "../src/LimbusCN.h"
 #import <stdio.h>
 #import <string.h>
-#import <CoreText/CoreText.h>
 #import <dlfcn.h>
+#import <time.h>
+
+static int checkGameVersions(void *library) {
+    typeof(&LimbusCNUnsupportedGameReason) reason = dlsym(library, "LimbusCNUnsupportedGameReason");
+    if (!reason) return 4;
+    NSString *const game = @"com.ProjectMoon.LimbusCompany";
+    NSString *const current = @"1.121.1";
+    NSString *const build = @"1";
+    const struct {
+        const char *label;
+        id __unsafe_unretained identifier, version, build;
+        NSString * __unsafe_unretained expected;
+    } cases[] = {
+        {"supported", game, current, build, nil},
+        {"old version", game, @"1.121.0", build, @"1.121.0 (1)"},
+        {"new version", game, @"1.122.0", build, @"1.122.0 (1)"},
+        {"unknown version", game, @"unknown", build, @"unknown (1)"},
+        {"wrong build", game, current, @"2", @"1.121.1 (2)"},
+        {"leading zero build", game, current, @"01", @"1.121.1 (01)"},
+        {"wrong identifier", @"com.example.other", current, build, @"com.example.other"},
+        {"case-changed identifier", @"com.projectmoon.LimbusCompany", current, build, @"com.projectmoon.LimbusCompany"},
+        {"absent identifier", nil, current, build, @"CFBundleIdentifier"},
+        {"absent version", game, nil, build, @"CFBundleShortVersionString"},
+        {"absent build", game, current, nil, @"CFBundleVersion"},
+        {"empty identifier", @"", current, build, @"CFBundleIdentifier"},
+        {"empty version", game, @"", build, @"CFBundleShortVersionString"},
+        {"empty build", game, current, @"", @"CFBundleVersion"},
+        {"non-string identifier", @42, current, build, @"CFBundleIdentifier"},
+        {"non-string version", game, @1.121, build, @"CFBundleShortVersionString"},
+        {"numeric build", game, current, @1, @"CFBundleVersion"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        NSString *actual = reason(cases[i].identifier, cases[i].version, cases[i].build);
+        NSString *expected = cases[i].expected;
+        if (expected ? ![actual containsString:expected] : actual != nil) {
+            fprintf(stderr, "%s: unexpected game check result\n", cases[i].label);
+            return 7;
+        }
+    }
+    printf("%zu game identity/version/build cases OK\n", sizeof cases / sizeof *cases);
+    return 0;
+}
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        if (argc != 3) return 2;
+        if (argc != 3 && !(argc == 2 && !strcmp(argv[1], "versions"))) return 2;
         void *library = dlopen("build/maccatalyst/LimbusCN.dylib", RTLD_NOW | RTLD_LOCAL);
         if (!library) { fprintf(stderr, "%s\n", dlerror()); return 3; }
+        if (argc == 2) return checkGameVersions(library);
+
         typeof(&LimbusCNOpenLanguage) openLanguage = dlsym(library, "LimbusCNOpenLanguage");
         if (!openLanguage) return 4;
         NSURL *documents = [NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];
+        uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         NSURL *root = openLanguage(documents);
-        if (!strcmp(argv[2], "off")) return root ? 5 : 0;
-        if (!root || ![root.lastPathComponent isEqual:@"LLC_zh-CN"]) return 6;
-        NSUInteger count = 0;
-        for (NSString *path in [NSFileManager.defaultManager enumeratorAtPath:root.path]) @autoreleasepool {
-            if (![path.pathExtension isEqual:@"json"]) continue;
-            NSData *data = [NSData dataWithContentsOfURL:[root URLByAppendingPathComponent:path]];
-            NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-            if ([path isEqual:@"Info/version.json"]) {
-                if (![json[@"version"] isEqual:@2026121801]) return 7;
-            } else if (![json[@"dataList"] isKindOfClass:NSArray.class]) return 8;
-            ++count;
+        if (!strcmp(argv[2], "off")) {
+            if (root) fprintf(stderr, "unexpected activation for %s\n", argv[1]);
+            return root ? 5 : 0;
         }
-        if (count != 2420) return 9;
-        NSURL *url = [root URLByAppendingPathComponent:@"Font/Context/ChineseFont.ttf"];
-        CGDataProviderRef provider = CGDataProviderCreateWithURL((__bridge CFURLRef)url);
-        if (!provider) return 10;
-        CGFontRef face = CGFontCreateWithDataProvider(provider);
-        CGDataProviderRelease(provider);
-        if (!face) return 11;
-        CTFontRef font = CTFontCreateWithGraphicsFont(face, 22, NULL, NULL);
-        CGFontRelease(face);
-        if (!font) return 12;
-        NSString *name = CFBridgingRelease(CTFontCopyPostScriptName(font));
-        UniChar sample[8];
-        [@"中文简体龘，A9" getCharacters:sample range:NSMakeRange(0, 8)];
-        CGGlyph glyphs[8];
-        BOOL valid = CTFontGetGlyphsForCharacters(font, sample, glyphs, 8);
-        CFRelease(font);
-        if (!valid || ![name isEqual:@"Sarasa-Gothic-SC-Bold"]) return 13;
-        printf("dlopen OK, %lu JSON, %s, 8 glyphs\n", (unsigned long)count, name.UTF8String);
+        NSURL *expected = [documents URLByAppendingPathComponent:@"LimbusCN/LimbusCompany_Data/Lang/LLC_zh-CN"
+                                                      isDirectory:YES];
+        if (![root.path isEqualToString:expected.path]) {
+            fprintf(stderr, "expected language resources in %s\n", argv[1]);
+            return 6;
+        }
+        printf("dlopen OK, resources accepted in %.1f ms\n", (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e6);
         return 0;
     }
 }

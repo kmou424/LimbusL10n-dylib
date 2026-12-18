@@ -33,9 +33,14 @@ PlayCover 使用 PlayCover-MacCatalyst-arm64/LimbusCN.dylib。
 安装前先退出游戏。在解压目录运行 shasum -a 256 -c SHA256SUMS（macOS）
 或 sha256sum -c SHA256SUMS（Linux），核对两份库的完整性。
 
-按项目 README 的「使用与恢复」准备都市零协会 2026121801 原版文本和
-独立字体，保留各自的 LimbusCompany_Data 层级，合并放到游戏容器的
-Documents/LimbusCN。通过已有环境在游戏启动时加载对应的库。
+游戏须为 com.ProjectMoon.LimbusCompany 1.121.1（构建 1）。其他组合及
+缺失身份字段会在读取资源前停用，日志以 LimbusCN: disabled: 开头。
+
+按项目 README 的「使用与恢复」准备都市零协会文本和独立字体。已验证
+2026121801 原版，同结构更新和正常译文修改也可接受。合并解包后保留
+LimbusCompany_Data/Lang/LLC_zh-CN 层级，再放到游戏容器的 Documents/LimbusCN。
+通过已有环境在游戏启动时加载对应的库。校验覆盖关键文件、JSON、字体、
+链接和资源限额。另行核对来源及校验值，游戏运行中保持资源不变。
 需要恢复时，退出游戏，禁用库，移走自己添加的 LimbusCN 资源目录，再启动。
 """
 

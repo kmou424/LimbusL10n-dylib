@@ -1,63 +1,269 @@
 #import "LimbusCN.h"
-#import <CommonCrypto/CommonDigest.h>
+#import <CoreText/CoreText.h>
+#import <dirent.h>
 #import <dlfcn.h>
-#import <sys/stat.h>
+#import <errno.h>
+#import <fcntl.h>
+#import <math.h>
 #import <string.h>
+#import <strings.h>
+#import <sys/stat.h>
+#import <unistd.h>
 
 static NSString *const language = @"LLC_zh-CN";
 static NSString *const fontPath = @"Font/Context/ChineseFont.ttf";
 
-static BOOL isDirectory(NSURL *url) {
+// Leave headroom for new releases while bounding disk reads, parsing and directory traversal.
+static const unsigned maxEntries = 16384;
+static const unsigned maxDepth = 16;
+static const off_t maxJSONBytes = 8 * 1024 * 1024;
+static const off_t maxFileBytes = 64 * 1024 * 1024;
+static const off_t maxTotalBytes = 256 * 1024 * 1024;
+static const int directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+
+static NSString *const requiredFiles[] = {
+    @"Info/version.json", @"MainUIText.json", @"StoryData/1D101A.json", fontPath,
+};
+typedef enum { Version, MainText, Story, Font, Other } Resource;
+
+typedef struct {
+    unsigned entries;
+    unsigned found;
+    off_t bytes;
+} ResourceScan;
+
+static NSData *readResource(int parent, const char *name, const struct stat *expected) {
+    int fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return nil;
     struct stat st;
-    return lstat(url.fileSystemRepresentation, &st) == 0 && S_ISDIR(st.st_mode);
+    NSMutableData *data = nil;
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+        st.st_dev == expected->st_dev && st.st_ino == expected->st_ino &&
+        st.st_size == expected->st_size) {
+        data = [NSMutableData dataWithLength:(NSUInteger)st.st_size];
+        uint8_t *bytes = data.mutableBytes;
+        size_t remaining = data.length;
+        while (remaining) {
+            ssize_t length = read(fd, bytes, remaining);
+            if (length < 0 && errno == EINTR) continue;
+            if (length <= 0) { data = nil; break; }
+            bytes += length;
+            remaining -= (size_t)length;
+        }
+    }
+    close(fd);
+    return data;
+}
+
+static BOOL isNumber(id value) {
+    return [value isKindOfClass:NSNumber.class] &&
+           CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID();
+}
+
+static BOOL isValidJSON(NSData *data, Resource resource) {
+    id contents = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![contents isKindOfClass:NSDictionary.class]) return NO;
+    if (resource == Version) {
+        id version = contents[@"version"], notice = contents[@"notice"];
+        if (!isNumber(version)) return NO;
+        double number = [version doubleValue];
+        return isfinite(number) && number > 0 && number == trunc(number) &&
+               (!notice || [notice isKindOfClass:NSString.class]);
+    }
+    NSArray *entries = contents[@"dataList"];
+    if (![entries isKindOfClass:NSArray.class]) return NO;
+    if ((resource == MainText || resource == Story) && !entries.count) return NO;
+    for (id entry in entries) {
+        if (![entry isKindOfClass:NSDictionary.class]) return NO;
+        if (resource == MainText || resource == Story) {
+            id identifier = entry[@"id"];
+            BOOL validID = resource == MainText
+                ? [identifier isKindOfClass:NSString.class] && [identifier length] > 0
+                : isNumber(identifier);
+            if (!validID || ![entry[@"content"] isKindOfClass:NSString.class]) return NO;
+        }
+    }
+    return YES;
+}
+
+static uint32_t readBE32(const uint8_t *bytes) {
+    uint32_t value;
+    memcpy(&value, bytes, sizeof value);
+    return CFSwapInt32BigToHost(value);
+}
+
+static BOOL isTrueTypeFile(NSData *data) {
+    const uint8_t *bytes = data.bytes;
+    size_t size = data.length;
+    if (size < 12 || readBE32(bytes) != 0x00010000) return NO;
+    unsigned tables = ((unsigned)bytes[4] << 8) | bytes[5];
+    size_t directoryEnd = 12 + 16 * tables;
+    if (!tables || directoryEnd > size) return NO;
+    for (size_t record = 12; record < directoryEnd; record += 16) {
+        uint32_t offset = readBE32(bytes + record + 8);
+        uint32_t length = readBE32(bytes + record + 12);
+        if (offset < directoryEnd || offset > size || length > size - offset) return NO;
+    }
+
+    // The standalone TrueType header includes a checksum adjustment for the entire font.
+    uint32_t checksum = 0;
+    size_t alignedSize = size & ~(size_t)3;
+    for (size_t offset = 0; offset < alignedSize; offset += 4) {
+        checksum += readBE32(bytes + offset);
+    }
+    if (size != alignedSize) {
+        uint8_t tail[4] = {0};
+        memcpy(tail, bytes + alignedSize, size - alignedSize);
+        checksum += readBE32(tail);
+    }
+    return checksum == 0xB1B0AFBA;
+}
+
+static BOOL isValidFont(NSData *data) {
+    if (!isTrueTypeFile(data)) return NO;
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    if (!provider) return NO;
+    CGFontRef face = CGFontCreateWithDataProvider(provider);
+    CGDataProviderRelease(provider);
+    if (!face) return NO;
+    CTFontRef font = CTFontCreateWithGraphicsFont(face, 22, NULL, NULL);
+    CGFontRelease(face);
+    if (!font) return NO;
+    UniChar sample[7];
+    [@"中文简体，A9" getCharacters:sample range:NSMakeRange(0, 7)];
+    CGGlyph glyphs[7];
+    BOOL valid = CTFontGetGlyphsForCharacters(font, sample, glyphs, 7);
+    CGPathRef outline = valid ? CTFontCreatePathForGlyph(font, glyphs[0], NULL) : NULL;
+    valid = outline && !CGPathIsEmpty(outline);
+    if (outline) CGPathRelease(outline);
+    CFRelease(font);
+    return valid;
+}
+
+static NSString *scanDirectory(int fd, NSString *relative, unsigned depth, ResourceScan *scan);
+
+static NSString *scanEntry(int parent, const char *name, NSString *relative, unsigned depth, ResourceScan *scan) {
+    NSString *component = @(name);
+    if (!component) return @"resource filename is not UTF-8";
+    NSString *path = [relative stringByAppendingPathComponent:component];
+    if (++scan->entries > maxEntries) return @"too many resource entries";
+
+    struct stat st;
+    if (fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW)) {
+        return [@"cannot inspect: " stringByAppendingString:path];
+    }
+    const char *extension = strrchr(name, '.');
+    BOOL json = extension && !strcasecmp(extension, ".json");
+    Resource resource = Other;
+    for (unsigned i = 0; i < Other; ++i) {
+        if ([path isEqualToString:requiredFiles[i]]) { resource = (Resource)i; break; }
+    }
+    if (S_ISDIR(st.st_mode) && !json && resource == Other) {
+        if (depth >= maxDepth) return @"resource directories are too deep";
+        int child = openat(parent, name, directoryFlags);
+        if (child < 0) return [@"cannot open directory: " stringByAppendingString:path];
+        return scanDirectory(child, path, depth + 1, scan);
+    }
+    if (!S_ISREG(st.st_mode) || st.st_nlink != 1) {
+        return [@"expected a regular file with one link: " stringByAppendingString:path];
+    }
+    if (st.st_size < 0 || st.st_size > (json ? maxJSONBytes : maxFileBytes)) {
+        return [@"resource file exceeds size limit: " stringByAppendingString:path];
+    }
+    if (st.st_size > maxTotalBytes - scan->bytes) return @"resources exceed total size limit";
+    scan->bytes += st.st_size;
+    if (!json && resource != Font) return nil;
+
+    NSData *data = readResource(parent, name, &st);
+    if (!data.length) return [@"empty or unreadable resource: " stringByAppendingString:path];
+    if (resource == Font ? !isValidFont(data) : !isValidJSON(data, resource)) {
+        NSString *message = resource == Font ? @"invalid font: " : @"invalid language JSON: ";
+        return [message stringByAppendingString:path];
+    }
+    if (resource != Other) scan->found |= 1U << resource;
+    return nil;
+}
+
+// fdopendir owns the descriptor. Inspect each child relative to its verified parent.
+static NSString *scanDirectory(int fd, NSString *relative, unsigned depth, ResourceScan *scan) {
+    DIR *directory = fdopendir(fd);
+    if (!directory) {
+        close(fd);
+        return [@"cannot enumerate resource directory: " stringByAppendingString:relative];
+    }
+    NSString *failure = nil;
+    while (!failure) @autoreleasepool {
+        errno = 0;
+        struct dirent *entry = readdir(directory);
+        if (!entry) {
+            if (errno) failure = [@"cannot read resource directory: " stringByAppendingString:relative];
+            break;
+        }
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+        failure = scanEntry(fd, name, relative, depth, scan);
+    }
+    closedir(directory);
+    return failure;
+}
+
+static NSURL *openLanguage(NSURL *documents, NSString *__strong *failure) {
+    const char *path = documents.isFileURL ? documents.fileSystemRepresentation : NULL;
+    int fd = path && *path == '/' ? open(path, directoryFlags) : -1;
+    if (fd < 0) {
+        *failure = @"Documents is missing or is not a local directory";
+        return nil;
+    }
+    NSURL *root = documents;
+    for (NSString *part in @[@"LimbusCN", @"LimbusCompany_Data", @"Lang", language]) {
+        int child = openat(fd, part.fileSystemRepresentation, directoryFlags);
+        close(fd);
+        if (child < 0) {
+            *failure = [@"missing, linked or unreadable language directory: " stringByAppendingString:part];
+            return nil;
+        }
+        fd = child;
+        root = [root URLByAppendingPathComponent:part isDirectory:YES];
+    }
+    ResourceScan scan = {0};
+    *failure = scanDirectory(fd, @"", 0, &scan);
+    if (*failure) return nil;
+    for (unsigned i = 0; i < Other; ++i) {
+        if (!(scan.found & (1U << i))) {
+            *failure = [@"missing required resource: " stringByAppendingString:requiredFiles[i]];
+            return nil;
+        }
+    }
+    return root;
 }
 
 NSURL *LimbusCNOpenLanguage(NSURL *documents) {
-    if (!documents.isFileURL) return nil;
-    NSURL *root = documents;
-    for (NSString *part in @[@"LimbusCN", @"LimbusCompany_Data", @"Lang", language]) {
-        root = [root URLByAppendingPathComponent:part isDirectory:YES];
-        if (!isDirectory(root)) return nil;
-    }
+    NSString *failure = nil;
+    return openLanguage(documents, &failure);
+}
 
-    // Pin names and bytes together. This also catches incomplete extractions,
-    // mixed releases and edits without reserializing any of the game's JSON.
-    static const unsigned char expected[] = {
-        0x6d,0x1b,0x2c,0xd3,0xc2,0xc4,0x23,0x15,0xdf,0xd4,0x9f,0x0f,0xe3,0xe7,0xfc,0x04,
-        0xa3,0x66,0xa4,0x58,0x5e,0xb7,0xbf,0x73,0x6b,0xad,0xdf,0xc6,0xbc,0x33,0x7c,0x16
-    };
-    NSFileManager *fm = NSFileManager.defaultManager;
-    NSDirectoryEnumerator *entries = [fm enumeratorAtPath:root.path];
-    NSMutableArray<NSString *> *files = [NSMutableArray arrayWithCapacity:2422];
-    for (NSString *name in entries) {
-        if ([name.lastPathComponent isEqualToString:@".DS_Store"]) continue;
-        if ([entries.fileAttributes.fileType isEqual:NSFileTypeDirectory]) continue;
-        if (![entries.fileAttributes.fileType isEqual:NSFileTypeRegular] || files.count >= 2422) return nil;
-        [files addObject:name];
+static const struct {
+    NSString * __unsafe_unretained identifier;
+    NSString * __unsafe_unretained version;
+    NSString * __unsafe_unretained build;
+} supportedGames[] = {
+    {@"com.ProjectMoon.LimbusCompany", @"1.121.1", @"1"},
+};
+
+static BOOL isNonemptyString(id value) {
+    return [value isKindOfClass:NSString.class] && [value length] > 0;
+}
+
+NSString *LimbusCNUnsupportedGameReason(id identifier, id version, id build) {
+    if (!isNonemptyString(identifier)) return @"missing or invalid CFBundleIdentifier";
+    if (!isNonemptyString(version)) return @"missing or invalid CFBundleShortVersionString";
+    if (!isNonemptyString(build)) return @"missing or invalid CFBundleVersion";
+    for (size_t i = 0; i < sizeof supportedGames / sizeof *supportedGames; ++i) {
+        if ([identifier isEqualToString:supportedGames[i].identifier] &&
+            [version isEqualToString:supportedGames[i].version] &&
+            [build isEqualToString:supportedGames[i].build]) return nil;
     }
-    if (files.count != 2422) return nil;
-    [files sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-        return [a compare:b options:NSLiteralSearch];
-    }];
-    CC_SHA256_CTX hash;
-    CC_SHA256_Init(&hash);
-    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-    NSUInteger remaining = 48390424;
-    for (NSString *name in files) @autoreleasepool {
-        NSURL *url = [root URLByAppendingPathComponent:name];
-        struct stat st;
-        if (lstat(url.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode) ||
-            st.st_size < 0 || (uint64_t)st.st_size > remaining) return nil;
-        NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:NULL];
-        if (!data || data.length != (NSUInteger)st.st_size) return nil;
-        remaining -= data.length;
-        const char *path = name.UTF8String;
-        CC_SHA256_Update(&hash, path, (CC_LONG)strlen(path) + 1);
-        CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
-        CC_SHA256_Update(&hash, digest, sizeof digest);
-    }
-    CC_SHA256_Final(digest, &hash);
-    return !remaining && !memcmp(digest, expected, sizeof digest) ? root : nil;
+    return [NSString stringWithFormat:@"unsupported game identity %@ %@ (%@)", identifier, version, build];
 }
 
 // Resolve against the already loaded framework. No code addresses or managed
@@ -165,15 +371,20 @@ static void start(NSURL *root, unsigned attempts) {
 __attribute__((constructor)) static void initializeLanguage(void) {
     @autoreleasepool {
         NSBundle *bundle = NSBundle.mainBundle;
-        if (![bundle.bundleIdentifier isEqual:@"com.ProjectMoon.LimbusCompany"] ||
-            ![[bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqual:@"1.121.1"] ||
-            ![[bundle objectForInfoDictionaryKey:@"CFBundleVersion"] isEqual:@"1"]) return;
+        NSString *reason = LimbusCNUnsupportedGameReason(
+            bundle.bundleIdentifier, [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
+            [bundle objectForInfoDictionaryKey:@"CFBundleVersion"]);
+        if (reason) {
+            NSLog(@"LimbusCN: disabled: %@", reason);
+            return;
+        }
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
                                                                    inDomains:NSUserDomainMask].firstObject;
-            NSURL *root = LimbusCNOpenLanguage(documents);
+            NSString *failure = nil;
+            NSURL *root = openLanguage(documents, &failure);
             if (!root) {
-                NSLog(@"LimbusCN: expected original 2026121801 text and font in Documents/LimbusCN");
+                NSLog(@"LimbusCN: resources rejected in Documents/LimbusCN: %@", failure);
                 return;
             }
             dispatch_async(dispatch_get_main_queue(), ^{ start(root, 600); });

@@ -2,7 +2,7 @@
 
 [文档索引](../README.md)
 
-- [语言适配入口](../../src/LimbusCN.m) — 后台检查原始目录，主线程用游戏字体加载器构造并注册自定义语言结果，检查失败保留原语言。[目标版本契约与限制](../research/upstream-localization/2026-12-19-ios-loader.md)。
+- [语言适配入口](../../src/LimbusCN.m)先校验游戏身份与构建，再在后台逐个校验资源。通过后，主线程用游戏字体加载器构造并注册自定义语言结果。任一检查失败即保留原语言。[输入与失败条件](../reference/README.md) · [目标版本静态证据](../research/upstream-localization/2026-12-19-ios-loader.md)
 
 按当前职责与流程索引设计，说明入口、组件、状态迁移、依赖及失败处理。理由链接[决策](../adr/README.md)，未交付工作链接[方案](../proposals/README.md)。
 
