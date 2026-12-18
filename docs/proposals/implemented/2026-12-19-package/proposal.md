@@ -26,3 +26,7 @@ Accepted: 2026-12-19
 2026-12-19 在 Linux 运行 `make package-only`，解压检查四个预期成员，核对两份库与原文件逐字节一致，`sha256sum -c SHA256SUMS` 通过。`llvm-objdump` 确认两份库分别为 arm64 Mac Catalyst 与 arm64 iOS。隔离目录中缺库、错平台、错架构、无 Git 版本及非法版本均退出失败，同版本 ZIP 逐字节保留。带有额外 IPA、测试宿主、资源和临时文件的构建目录仍只归档白名单。
 
 在 Kotone 的 Apple Silicon 临时目录以 `VERSION=kotone-smoke make package` 从空 `build/` 构建，归档成员与 SHA-256 核对通过，`lipo` 和 `vtool` 确认两份库的 arm64 架构及各自平台。临时目录已清理。[打包与校验说明](../../../../README.md#打包)已更新。本地保留 `build/packages/LimbusCN-a0f9d7e570d1.zip`。
+
+## Result
+
+2026-12-19，提交 `3133da8a79` 提供 `make package` 和 `make package-only`。双平台构建、归档完整性及错误输入保留旧包均通过验证。游戏内显示仍由本地化方案单独跟踪。
