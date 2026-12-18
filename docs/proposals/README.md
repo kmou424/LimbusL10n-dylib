@@ -1,0 +1,16 @@
+# 方案
+
+[文档索引](../README.md) · [项目约定](../../AGENTS.md)
+
+按状态、标题链接各方案的 `proposal.md`，移动记录时更新链接。新建方案前查找相关草案或已接受方案。
+
+- **草案**：`proposed/YYYY-MM-DD-slug/proposal.md`，包含问题、变更、排除项、备选、依赖、风险、可观察验收、验证和清单。草案不授予实现权限。
+- **已接受**：仅在明确接受书面范围后，于顶部记录 `Accepted: YYYY-MM-DD`。保持原路径、冻结契约，只勾选已验证清单或添加 `## Progress`。审查发现设计缺陷且所有者确认最小修改时，记录 `Amended: YYYY-MM-DD (reviewer: reason)`；新增需求进入新草案。
+- **已实现**：全部标准验证完成并更新当前文档后，勾选清单，添加 `## Result` 记录交付范围、提交和验证，再移至 `implemented/`。部分完成保持开放，拆分须获所有者同意。
+- **已归档**：移至 `archived/`，最后一条非空行记录 `Rejected: reason` 或 `Replaced by: target`。
+
+保留已关闭历史，交付前对照已接受文本、检查索引、状态标记与证据。
+
+## 草案
+
+- [验证 PlayCover iOS 简中本地化路径](proposed/2026-12-19-playcover-localization/proposal.md) — 待审，优先验证官方自定义语言接口、文本与字体兼容性及回退。
