@@ -8,6 +8,15 @@
 
 在安装完整 Xcode 的 Apple Silicon Mac 上，从仓库根目录运行 `make`。PlayCover 使用 `build/maccatalyst/LimbusCN.dylib`。`build/ios/LimbusCN.dylib` 面向 iOS arm64，不能与 Catalyst 产物互换。两个部署目标均为 15.0。
 
+### 打包
+
+- 在安装完整 Xcode 和 Python 3.7 或更新版本的 Apple Silicon Mac 上，从仓库根目录运行 `make package`，构建并打包两份库。
+- 已有上述两份库时，可在 Linux 或 macOS 上用 Make 和 Python 3.7 或更新版本运行 `make package-only`。默认从 Git 读取当前提交的短哈希作为版本。
+
+ZIP 写入 `build/packages/LimbusCN-<版本>.zip`。可用 `make package VERSION=0.1.0` 或 `make package-only VERSION=0.1.0` 指定版本，无 Git 元数据时须指定。版本须以英文字母或数字开头，其余字符可使用英文字母、数字、点、短横线和下划线。仅打包时，版本名由调用者负责与输入库对应。
+
+解压后，PlayCover 使用 `PlayCover-MacCatalyst-arm64/LimbusCN.dylib`，iOS 使用 `iOS-arm64/LimbusCN.dylib`。在解压目录运行 `shasum -a 256 -c SHA256SUMS`（macOS）或 `sha256sum -c SHA256SUMS`（Linux）核对两份库，再按 `README.txt` 和下文操作。遇到缺少产物、平台或架构不匹配时，脚本报错退出并保留前次有效 ZIP。
+
 ## 使用与恢复
 
 1. 退出游戏。保留原语言设置，建议以英文为基础语言。分别获取[零协会 2026121801 文本](https://github.com/LocalizeLimbusCompany/LocalizeLimbusCompany/releases/tag/2026121801)（ZIP 或 7z）和[独立字体](https://raw.githubusercontent.com/LocalizeLimbusCompany/LocalizeLimbusCompany/2026121801/Fonts/LLCCN-Font.7z)。按[档案哈希](docs/research/upstream-localization/2026-12-19-upstream-release-and-ios.md)核对。

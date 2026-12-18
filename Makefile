@@ -1,25 +1,28 @@
 SHELL := /bin/sh
-MAC_SDK := $(shell xcrun --sdk macosx --show-sdk-path)
-IOS_SDK := $(shell xcrun --sdk iphoneos --show-sdk-path)
-CATALYST := -target arm64-apple-ios15.0-macabi -isysroot $(MAC_SDK) -iframework $(MAC_SDK)/System/iOSSupport/System/Library/Frameworks -L$(MAC_SDK)/System/iOSSupport/usr/lib
-IOS := -target arm64-apple-ios15.0 -isysroot $(IOS_SDK)
+CATALYST_CLANG := sdk=$$(xcrun --sdk macosx --show-sdk-path) && xcrun clang -target arm64-apple-ios15.0-macabi -isysroot "$$sdk" -iframework "$$sdk/System/iOSSupport/System/Library/Frameworks" -L"$$sdk/System/iOSSupport/usr/lib"
+IOS_CLANG := sdk=$$(xcrun --sdk iphoneos --show-sdk-path) && xcrun clang -target arm64-apple-ios15.0 -isysroot "$$sdk"
 FLAGS := -fobjc-arc -fblocks -O2 -Wall -Wextra -Werror -framework Foundation
 LIB := -dynamiclib -install_name @rpath/LimbusCN.dylib
 
-.PHONY: all test
+.PHONY: all test package package-only
 all: build/maccatalyst/LimbusCN.dylib build/ios/LimbusCN.dylib
+
+package: all
+package package-only: export VERSION := $(VERSION)
+package package-only:
+	python3 scripts/package.py
 
 build/maccatalyst/LimbusCN.dylib: src/LimbusCN.m src/LimbusCN.h Makefile
 	mkdir -p $(@D)
-	xcrun clang $(CATALYST) $(FLAGS) $(LIB) $< -o $@
+	$(CATALYST_CLANG) $(FLAGS) $(LIB) $< -o $@
 
 build/ios/LimbusCN.dylib: src/LimbusCN.m src/LimbusCN.h Makefile
 	mkdir -p $(@D)
-	xcrun clang $(IOS) $(FLAGS) $(LIB) $< -o $@
+	$(IOS_CLANG) $(FLAGS) $(LIB) $< -o $@
 
 build/host: tests/host.m src/LimbusCN.h Makefile
 	mkdir -p $(@D)
-	xcrun clang $(CATALYST) $(FLAGS) -framework CoreText -framework CoreGraphics -Isrc $< -o $@
+	$(CATALYST_CLANG) $(FLAGS) -framework CoreText -framework CoreGraphics -Isrc $< -o $@
 
 test: all build/host
 	sh tests/resources.sh "$(DOCUMENTS)"

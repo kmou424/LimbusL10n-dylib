@@ -14,3 +14,4 @@
 ## 已接受
 
 - [适配 PlayCover iOS 1.121.1 简中资源](proposed/2026-12-19-playcover-localization/proposal.md) — 双平台构建和独立宿主验证通过，真实游戏显示待验证。
+- [为两种动态库提供一键打包](proposed/2026-12-19-package/proposal.md)
