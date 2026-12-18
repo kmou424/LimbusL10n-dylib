@@ -34,3 +34,7 @@ Accepted: 2026-12-19
 | `build/packages/LimbusCN-acceptance-20261219.zip` | `1bff5a417d2a520fbba9f5d902706c2f047453765ee2c6a0702ffe15a963ba87` |
 
 [纯资源复核](../../../research/upstream-localization/2026-12-19-ios-resource-only.md)未找到可核实的 iOS 导入入口。真实游戏启动、Unity 注册、译文和字体显示以及 iOS 设备加载仍在验收范围之外。源码与方案由主控本地提交后归档。
+
+## Result
+
+2026-12-19，提交 `c716b92db8` 完成结构校验、游戏构建判定及纯资源研究。两版原包、模拟更新及异常输入通过独立宿主验收。游戏内验证由原本地化方案跟踪。

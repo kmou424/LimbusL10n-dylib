@@ -13,9 +13,9 @@
 
 ## 已接受
 
-- [放宽本地语言包校验并限定受支持的游戏构建](proposed/2026-12-19-resource-compatibility/proposal.md) — 验收已通过，待本地提交归档。
 - [适配 PlayCover iOS 1.121.1 简中资源](proposed/2026-12-19-playcover-localization/proposal.md) — 双平台构建和独立宿主验证通过，真实游戏显示待验证。
 
 ## 已实现
 
+- [放宽本地语言包校验并限定受支持的游戏构建](implemented/2026-12-19-resource-compatibility/proposal.md)
 - [为两种动态库提供一键打包](implemented/2026-12-19-package/proposal.md)
