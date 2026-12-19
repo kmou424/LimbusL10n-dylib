@@ -255,11 +255,17 @@ def release_url(repo, tag):
     return f"{base}/tag/{quote(tag, safe='')}" if tag else base
 
 
+def check_pack_tag(tag):
+    if not isinstance(tag, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
+        raise ValueError(f"不安全的语言包标签：{tag!r}")
+
+
 def download_release(pack, tag, temporary):
     repo = pack["repository"]
     selector = f"tags/{quote(tag, safe='')}" if tag else "latest"
     release = json.loads(fetch(f"https://api.github.com/repos/{repo}/releases/{selector}", 2 * MIB))
     tag = release["tag_name"]
+    check_pack_tag(tag)
     names = [asset["name"] for asset in release["assets"] if fnmatchcase(asset["name"], pack["asset"])]
     if len(names) != 1 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.zip", names[0]):
         raise ValueError(f"{release_url(repo, tag)} 须有一个匹配 {pack['asset']} 的 ZIP 发行文件")
@@ -291,6 +297,8 @@ def sarasa_font(font, temporary):
 
 @contextmanager
 def pack_source(pack, tag, local, temporary):
+    if tag is not None:
+        check_pack_tag(tag)
     if local is not None:
         yield safe_entries(local_entries(local)), open_local, tag, None
     else:
@@ -385,11 +393,12 @@ def add_pack(archive, pack_id, pack, files, open_entry, tag, asset, temporary):
         archive.add_bytes(f"{NOTICES}/{name}", data)
 
 
-def write_archive(destination, libraries, version, pack_id=None, pack=None, tag=None, local=None):
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".package-", dir=destination.parent) as directory:
+def write_archive(output, libraries, version, pack_id=None, pack=None, tag=None, local=None):
+    output.mkdir(parents=True, exist_ok=True)
+    stem = f"{PROJECT}-{version}"
+    with tempfile.TemporaryDirectory(prefix=".package-", dir=output) as directory:
         temporary = Path(directory)
-        staged = temporary / destination.name
+        staged = temporary / "package.zip"
         with zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
             archive = Archive(bundle)
             for name, data in libraries.items():
@@ -399,8 +408,10 @@ def write_archive(destination, libraries, version, pack_id=None, pack=None, tag=
             archive.add_bytes("README.txt", f"{PROJECT} {version}\n\n{usage}".encode())
             if pack_id is not None:
                 with pack_source(pack, tag, local, temporary) as (files, open_entry, resolved_tag, asset):
+                    stem += f"-{pack_id}-{resolved_tag or 'local'}"
                     add_pack(archive, pack_id, pack, files, open_entry, resolved_tag, asset, temporary)
             bundle.writestr("SHA256SUMS", "".join(archive.checksums))
+        destination = output / f"{stem}.zip"
         os.replace(staged, destination)
     print(destination)
 
@@ -418,7 +429,7 @@ def pack_ids(selection):
 def package():
     parser = argparse.ArgumentParser(description="打包双平台动态库和获许可的便携语言包")
     parser.add_argument("--pack", metavar="ID|all", help="选择获许可的语言包")
-    parser.add_argument("--tag", help="所选单个语言包的上游标签，默认最新发行版")
+    parser.add_argument("--tag", help="单个语言包的上游标签，在线默认最新发行版，离线文件名默认 local")
     parser.add_argument("--pack-dir", type=Path, help="离线目录，选择 all 时按语言 ID 分子目录")
     options = parser.parse_args()
     ids = pack_ids(options.pack)
@@ -433,15 +444,14 @@ def package():
     for directory, label, platform in LIBRARIES:
         libraries[f"{label}/{LIBRARY}"] = read_library(build / directory / LIBRARY, label, platform)
     output = build / "packages"
-    write_archive(output / f"{PROJECT}-{version}.zip", libraries, version)
+    write_archive(output, libraries, version)
     if options.pack == "all" and options.pack_dir is not None and options.pack_dir.is_symlink():
         raise ValueError(f"离线语言包须为非链接目录：{options.pack_dir}")
     for pack_id in ids:
         local = options.pack_dir
         if local is not None and options.pack == "all":
             local = local / pack_id
-        write_archive(output / f"{PROJECT}-{version}-{pack_id}.zip", libraries, version,
-                      pack_id, CATALOG[pack_id], options.tag, local)
+        write_archive(output, libraries, version, pack_id, CATALOG[pack_id], options.tag, local)
 
 
 if __name__ == "__main__":

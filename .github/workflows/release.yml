@@ -38,15 +38,22 @@ jobs:
               printf 'Invalid release tag: %s (expected v<major>.<minor>.<patch>)\n' "$GITHUB_REF_NAME" >&2
               exit 1
             fi
-            export VERSION="$GITHUB_REF_NAME"
+            VERSION="$GITHUB_REF_NAME"
+          else
+            VERSION=$(git rev-parse --short=12 HEAD)
           fi
+          export VERSION
           python3 scripts/package.py --pack all
+          printf 'VERSION=%s\n' "$VERSION" >> "$GITHUB_ENV"
       - name: Validate the portable packs in the standalone Catalyst host
+        shell: bash
         run: |
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           for id in zh-CN zh-Hant es pt-BR; do
-            unzip -q build/packages/LimbusL10n-dylib-*"-$id.zip" 'Documents/*' -d "$work/$id"
+            archives=("build/packages/LimbusL10n-dylib-$VERSION-$id-"*.zip)
+            [[ ${#archives[@]} -eq 1 ]]
+            unzip -q "${archives[0]}" 'Documents/*' -d "$work/$id"
             build/host "$work/$id/Documents" on "$id"
           done
       - uses: actions/upload-artifact@v4
@@ -78,7 +85,7 @@ jobs:
             printf '%s\n' 'LimbusL10n-dylib is MIT-licensed.'
             printf '\n%s\n' 'The zh-CN, zh-Hant, es, and pt-BR portable packs aggregate licensed upstream translations and fonts where included. Each pack contains its sources and terms in THIRD_PARTY_LICENSES/.'
             printf '\n%s\n\n%s\n' '### SHA-256 of release ZIPs' '```text'
-            sha256sum packages/*.zip | sed 's/  packages\//  /'
+            (cd packages && sha256sum -- *.zip)
             printf '%s\n\n%s\n' '```' '<!-- limbusl10n-assets:end -->'
           } > release-assets.md
           if gh release view --json body --jq .body -- "$TAG" > existing-notes.md; then

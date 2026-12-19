@@ -1,0 +1,195 @@
+name: Rolling language packs
+
+'on':
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even when the release versions have not changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rolling-release
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      rebuild: ${{ steps.versions.outputs.rebuild }}
+      version: ${{ steps.versions.outputs.version }}
+      source: ${{ steps.versions.outputs.source }}
+      tooling: ${{ steps.versions.outputs.tooling }}
+      packs: ${{ steps.versions.outputs.packs }}
+      marker: ${{ steps.versions.outputs.marker }}
+      existing: ${{ steps.versions.outputs.existing }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the stable source and latest approved upstream releases
+        id: versions
+        env:
+          FORCE: ${{ inputs.force }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LC_ALL: C
+        shell: bash
+        run: |
+          version=$(git tag --list 'v*' | awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/' | sort -V | tail -n 1)
+          if [[ -z "$version" ]]; then
+            printf 'No stable v<major>.<minor>.<patch> tag found.\n' >&2
+            exit 1
+          fi
+          source=$(git rev-parse "$version^{commit}")
+          tooling=$(git rev-parse HEAD)
+
+          packs='[]'
+          fingerprint="plugin=$version"
+          catalog=$(jq -er 'to_entries[] | [.key, .value.repository] | @tsv' scripts/packs.json)
+          while IFS=$'\t' read -r id repo; do
+            tag=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
+            if [[ ! "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+              printf 'Invalid release tag for %s: %s\n' "$id" "$tag" >&2
+              exit 1
+            fi
+            packs=$(jq -c --arg id "$id" --arg repo "$repo" --arg tag "$tag" \
+              '. + [{id: $id, repo: $repo, tag: $tag}]' <<< "$packs")
+            fingerprint+=";$id=$tag"
+          done <<< "$catalog"
+          marker="<!-- limbusl10n-rolling: $fingerprint -->"
+
+          existing=false
+          if notes=$(gh api "repos/$GH_REPO/releases/tags/rolling" --jq '.body // ""' 2>release-error); then
+            existing=true
+            if [[ "$FORCE" != true ]] && grep -Fxq -- "$marker" <<< "$notes"; then
+              printf 'Release versions are unchanged.\n'
+              exit 0
+            fi
+          elif ! grep -Fq '(HTTP 404)' release-error; then
+            cat release-error >&2
+            exit 1
+          fi
+          {
+            printf 'rebuild=true\nversion=%s\nsource=%s\ntooling=%s\n' "$version" "$source" "$tooling"
+            printf 'packs=%s\nmarker=%s\nexisting=%s\n' "$packs" "$marker" "$existing"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.rebuild == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.source }}
+          path: stable
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tooling }}
+          path: tooling
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build both arm64 libraries and the Catalyst host from the stable tag
+        working-directory: stable
+        run: make all build/host
+      - name: Test the current packaging tools
+        working-directory: tooling
+        run: python3 -m unittest tests/test_package.py
+      - name: Install 7-Zip for the two audited Sarasa font archives
+        run: |
+          if ! command -v 7zz && ! command -v 7z; then
+            brew install sevenzip
+          fi
+      - name: Package the stable libraries with the latest approved language packs
+        working-directory: stable
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: python3 ../tooling/scripts/package.py --pack all
+      - name: Verify resolved versions and validate each pack in the Catalyst host
+        working-directory: stable
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          PACKS: ${{ needs.resolve.outputs.packs }}
+        shell: bash
+        run: |
+          prefix="build/packages/LimbusL10n-dylib-$VERSION"
+          archives=(build/packages/*.zip)
+          [[ ${#archives[@]} -eq 5 && -f "$prefix.zip" ]]
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          expected=$(jq -er '.[] | [.id, .tag] | @tsv' <<< "$PACKS")
+          while IFS=$'\t' read -r id tag; do
+            archive="$prefix-$id-$tag.zip"
+            if [[ ! -f "$archive" ]]; then
+              printf 'Expected %s. An upstream release may have changed during the build.\n' "$archive" >&2
+              exit 1
+            fi
+            unzip -q "$archive" 'Documents/*' -d "$work/$id"
+            build/host "$work/$id/Documents" on "$id"
+          done <<< "$expected"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rolling-packages
+          path: stable/build/packages/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rolling-packages
+          path: packages
+      - name: Publish the rolling prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          SOURCE: ${{ needs.resolve.outputs.source }}
+          PACKS: ${{ needs.resolve.outputs.packs }}
+          MARKER: ${{ needs.resolve.outputs.marker }}
+          EXISTING: ${{ needs.resolve.outputs.existing }}
+        shell: bash
+        run: |
+          archives=(packages/*.zip)
+          [[ ${#archives[@]} -eq 5 ]]
+          {
+            printf '| Component | Version | Source |\n| --- | --- | --- |\n'
+            printf '| LimbusL10n-dylib | %s | [Stable source](https://github.com/%s/tree/%s) |\n' "\`$VERSION\`" "$GH_REPO" "$SOURCE"
+            jq -r '.[] | "| \(.id) | `\(.tag)` | [Upstream release](https://github.com/\(.repo)/releases/tag/\(.tag)) |"' <<< "$PACKS"
+            printf '\n%s\n' 'LimbusL10n-dylib is MIT-licensed.'
+            printf '\n%s\n' 'The portable packs aggregate licensed upstream translations and fonts where included. See THIRD_PARTY_LICENSES/ in each portable pack for sources, attribution and terms.'
+            printf '\n%s\n\n%s\n' '### SHA-256 of release ZIPs' '```text'
+            (cd packages && sha256sum -- *.zip)
+            printf '%s\n\n%s\n' '```' "$MARKER"
+          } > release-notes.md
+
+          if [[ "$EXISTING" == true ]]; then
+            # Clear the success marker before replacing assets so an interrupted refresh can be retried.
+            gh release edit rolling --prerelease --latest=false --notes 'Release assets are being refreshed.'
+            gh release upload rolling --clobber "${archives[@]}"
+            assets=$(gh release view rolling --json assets --jq '.assets[].name')
+            while IFS= read -r asset; do
+              if [[ "$asset" == LimbusL10n-dylib-*.zip && ! -f "packages/$asset" ]]; then
+                gh release delete-asset rolling --yes -- "$asset"
+              fi
+            done <<< "$assets"
+            gh release edit rolling --notes-file release-notes.md
+          else
+            gh release create rolling --title 'Rolling language packs' --target "$SOURCE" \
+              --prerelease --latest=false --notes-file release-notes.md "${archives[@]}"
+          fi

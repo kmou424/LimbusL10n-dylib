@@ -32,4 +32,19 @@
 
 正式版本使用 SemVer 标签 `v<major>.<minor>.<patch>`，首版为 `v0.1.0`。不兼容的配置或产物格式变更提升主版本，兼容的新功能提升次版本，兼容的修复提升补丁版本。三个字段使用无前导零的非负整数。
 
-标签构建将完整标签传给 `VERSION`，归档文件名保留前导 `v`。分支上的手动构建使用 Git 短哈希并上传工作流工件。标签发布的正文记录每个 ZIP 的 SHA-256，以及四个获准便携包与本项目 MIT 授权的说明。每份 ZIP 的 `SHA256SUMS` 记录解压内容的 SHA-256。[发布工作流](../../.github/workflows/release.yml)
+标签构建将完整标签传给 `VERSION`，归档文件名保留前导 `v`。分支上的手动构建使用 Git 短哈希并上传工作流工件。[发布工作流](../../.github/workflows/release.yml)
+
+| 归档 | 文件名 |
+| --- | --- |
+| 双平台基础包 | `LimbusL10n-dylib-<version>.zip` |
+| 便携语言包 | `LimbusL10n-dylib-<version>-<id>-<pack-tag>.zip`，例如 `LimbusL10n-dylib-v0.1.1-zh-CN-2026121801.zip` |
+
+`<pack-tag>` 使用上游发行标签。标签须匹配 `[A-Za-z0-9][A-Za-z0-9._-]*`，不符合的标签会报错。发布正文记录 ZIP 的 SHA-256，ZIP 内的 `SHA256SUMS` 记录解压内容的 SHA-256。
+
+`rolling` 预发布每天 04:00 UTC 检查最新稳定库标签和四个获准上游发行版，也可手动指定 `force` 重建。正常情况下仅在版本组合变化时更新。源码来自稳定标签，打包脚本与许可目录来自默认分支。选定版本与实际打包输入不一致时终止发布。[滚动发布工作流](../../.github/workflows/rolling.yml)
+
+### 本地打包
+
+- 已构建两份库时，运行 `make package-only VERSION=v0.1.1` 生成基础 ZIP。运行 `VERSION=v0.1.1 python3 scripts/package.py --pack all` 额外生成四份获准便携包。产物在 `build/packages/`。在线打包简中与繁中字体需 `7zz` 或 `7z`。
+- 在线打包单个语言包时，可用 `--tag` 指定上游发行版，省略时取最新发行版。离线使用 `--pack-dir` 指定已解压目录，单包可用 `--tag` 标注上游标签，省略时文件名使用 `local`。批量离线目录按包 ID 组织。
+- 离线包仅含文本资源，须在输入的 `THIRD_PARTY_LICENSES/` 提供相应上游许可证原件。[获准上游与许可目录](../../scripts/packs.json)
