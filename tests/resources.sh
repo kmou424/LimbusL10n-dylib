@@ -7,13 +7,57 @@ font_path=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get
 source=$1/LimbusL10n/LimbusCompany_Data/Lang/$target
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# The standalone host's actual bundle metadata must stop the constructor before resource lookup.
+# A standalone host without a game bundle stops before resource lookup.
 constructor_log=$(build/host versions 2>&1)
 printf '%s\n' "$constructor_log"
-printf '%s\n' "$constructor_log" | grep -q 'LimbusL10n: disabled:'
-if printf '%s\n' "$constructor_log" | grep -Eq 'LimbusL10n: (resources rejected|active game language|Unity localization unavailable|language registered)'; then
+printf '%s\n' "$constructor_log" | grep -Fq 'LimbusL10n: disabled: missing or invalid CFBundleIdentifier'
+if printf '%s\n' "$constructor_log" | grep -Eq 'LimbusL10n: (warning:|resources rejected|active game language|Unity localization unavailable|language registered)'; then
     exit 1
 fi
+
+# Run each constructible bundle fixture in its own process with isolated Documents.
+app=$work/Fixture.app/Contents
+fixture_home=$work/fixture-home
+mkdir -p "$app/MacOS" "$fixture_home/Documents"
+cp build/host "$app/MacOS/host"
+check_constructor() {
+    label=$1
+    expected=$2
+    FIXTURE_ID=$3 SHORT_VERSION=$4 BUILD=$5 python3 - "$app/Info.plist" <<'PY'
+import json
+import os
+import plistlib
+import sys
+
+info = {"CFBundleExecutable": "host", "CFBundlePackageType": "APPL"}
+for key, env in (("CFBundleIdentifier", "FIXTURE_ID"), ("CFBundleShortVersionString", "SHORT_VERSION"),
+                 ("CFBundleVersion", "BUILD")):
+    value = json.loads(os.environ[env])
+    if value is not None:
+        info[key] = value
+with open(sys.argv[1], "wb") as plist:
+    plistlib.dump(info, plist)
+PY
+    if ! constructor_log=$(CFFIXED_USER_HOME="$fixture_home" "$app/MacOS/host" constructor "$fixture_home/Documents" 2>&1); then
+        printf '%s\n%s\n' "$label" "$constructor_log" >&2
+        return 1
+    fi
+    diagnostic=$(printf '%s\n' "$constructor_log" | sed -nE 's/^.*LimbusL10n: ((disabled|warning):.*)$/\1/p')
+    if [ "$diagnostic" != "$expected" ]; then
+        printf '%s: expected [%s], got [%s]\n' "$label" "$expected" "$diagnostic" >&2
+        return 1
+    fi
+    printf '%s: constructor OK\n' "$label"
+}
+game='"com.ProjectMoon.LimbusCompany"'
+warning='warning: untested game version'
+attempt='attempting best-effort localization'
+check_constructor 'foreign bundle' 'disabled: unsupported CFBundleIdentifier com.example.other' '"com.example.other"' null null
+check_constructor 'verified build' '' "$game" '"1.121.1"' '"1"'
+check_constructor 'newer version' "$warning 1.122.0 (1); $attempt" "$game" '"1.122.0"' '"1"'
+check_constructor 'other build' "$warning 1.121.1 (2); $attempt" "$game" '"1.121.1"' '"2"'
+check_constructor 'missing version and build' \
+    "$warning missing or invalid CFBundleShortVersionString (missing or invalid CFBundleVersion); $attempt" "$game" null null
 build/host replace
 build/host "$1" on "$target"
 documents=$work/Documents

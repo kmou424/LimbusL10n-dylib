@@ -5,44 +5,66 @@
 #import <dlfcn.h>
 #import <time.h>
 
-static int checkGameVersions(void *library) {
+static int checkGameIdentity(void *library) {
     typeof(&LimbusL10nUnsupportedGameReason) reason = dlsym(library, "LimbusL10nUnsupportedGameReason");
     if (!reason) return 4;
-    NSString *const game = @"com.ProjectMoon.LimbusCompany";
-    NSString *const current = @"1.121.1";
-    NSString *const build = @"1";
     const struct {
         const char *label;
-        id __unsafe_unretained identifier, version, build;
+        id __unsafe_unretained identifier;
         NSString * __unsafe_unretained expected;
     } cases[] = {
-        {"supported", game, current, build, nil},
-        {"old version", game, @"1.121.0", build, @"1.121.0 (1)"},
-        {"new version", game, @"1.122.0", build, @"1.122.0 (1)"},
-        {"unknown version", game, @"unknown", build, @"unknown (1)"},
-        {"wrong build", game, current, @"2", @"1.121.1 (2)"},
-        {"leading zero build", game, current, @"01", @"1.121.1 (01)"},
-        {"wrong identifier", @"com.example.other", current, build, @"com.example.other"},
-        {"case-changed identifier", @"com.projectmoon.LimbusCompany", current, build, @"com.projectmoon.LimbusCompany"},
-        {"absent identifier", nil, current, build, @"CFBundleIdentifier"},
-        {"absent version", game, nil, build, @"CFBundleShortVersionString"},
-        {"absent build", game, current, nil, @"CFBundleVersion"},
-        {"empty identifier", @"", current, build, @"CFBundleIdentifier"},
-        {"empty version", game, @"", build, @"CFBundleShortVersionString"},
-        {"empty build", game, current, @"", @"CFBundleVersion"},
-        {"non-string identifier", @42, current, build, @"CFBundleIdentifier"},
-        {"non-string version", game, @1.121, build, @"CFBundleShortVersionString"},
-        {"numeric build", game, current, @1, @"CFBundleVersion"},
+        {"supported", @"com.ProjectMoon.LimbusCompany", nil},
+        {"wrong identifier", @"com.example.other", @"com.example.other"},
+        {"case-changed identifier", @"com.projectmoon.LimbusCompany", @"com.projectmoon.LimbusCompany"},
+        {"absent identifier", nil, @"missing or invalid CFBundleIdentifier"},
+        {"empty identifier", @"", @"missing or invalid CFBundleIdentifier"},
+        {"non-string identifier", @42, @"missing or invalid CFBundleIdentifier"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
-        NSString *actual = reason(cases[i].identifier, cases[i].version, cases[i].build);
+        NSString *actual = reason(cases[i].identifier);
         NSString *expected = cases[i].expected;
         if (expected ? ![actual containsString:expected] : actual != nil) {
-            fprintf(stderr, "%s: unexpected game check result\n", cases[i].label);
+            fprintf(stderr, "%s: unexpected game identity check result\n", cases[i].label);
             return 7;
         }
     }
-    printf("%zu game identity/version/build cases OK\n", sizeof cases / sizeof *cases);
+    printf("%zu game identity cases OK\n", sizeof cases / sizeof *cases);
+    return 0;
+}
+
+static int checkGameVersions(void *library) {
+    typeof(&LimbusL10nUntestedGameWarning) warning = dlsym(library, "LimbusL10nUntestedGameWarning");
+    if (!warning) return 4;
+    NSString *const version = @"1.121.1";
+    NSString *const build = @"1";
+    NSString *const invalidVersion = @"missing or invalid CFBundleShortVersionString (1)";
+    NSString *const invalidBuild = @"1.121.1 (missing or invalid CFBundleVersion)";
+    const struct {
+        id __unsafe_unretained version, build;
+        NSString * __unsafe_unretained expected;
+    } cases[] = {
+        {version, build, nil},
+        {@"1.121.0", build, @"1.121.0 (1)"},
+        {@"1.122.0", build, @"1.122.0 (1)"},
+        {@"unknown", build, @"unknown (1)"},
+        {version, @"2", @"1.121.1 (2)"},
+        {version, @"01", @"1.121.1 (01)"},
+        {nil, build, invalidVersion},
+        {@"", build, invalidVersion},
+        {@1.121, build, invalidVersion},
+        {version, nil, invalidBuild},
+        {version, @"", invalidBuild},
+        {version, @1, invalidBuild},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        NSString *expected = cases[i].expected;
+        NSString *actual = warning(cases[i].version, cases[i].build);
+        if (expected ? ![actual containsString:expected] : actual != nil) {
+            fprintf(stderr, "version case %zu: unexpected diagnostic\n", i + 1);
+            return 10;
+        }
+    }
+    printf("%zu game version/build cases OK\n", sizeof cases / sizeof *cases);
     return 0;
 }
 
@@ -83,12 +105,26 @@ int main(int argc, const char **argv) {
     @autoreleasepool {
         if (argc == 2 && !strcmp(argv[1], "replace")) return checkReplacement();
         BOOL versions = argc == 2 && !strcmp(argv[1], "versions");
+        BOOL constructor = argc == 3 && !strcmp(argv[1], "constructor");
         BOOL reject = argc == 3 && !strcmp(argv[2], "off");
         BOOL accept = argc == 4 && !strcmp(argv[2], "on");
-        if (!versions && !reject && !accept) return 2;
+        if (!versions && !constructor && !reject && !accept) return 2;
+        if (constructor) {
+            NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                                                   inDomains:NSUserDomainMask].firstObject;
+            NSURL *expected = [NSURL fileURLWithPath:@(argv[2]) isDirectory:YES];
+            if (![documents.URLByResolvingSymlinksInPath.path isEqualToString:expected.URLByResolvingSymlinksInPath.path]) {
+                fprintf(stderr, "constructor fixture must use an isolated Documents directory\n");
+                return 9;
+            }
+        }
         void *library = dlopen("build/maccatalyst/LimbusL10n.dylib", RTLD_NOW | RTLD_LOCAL);
         if (!library) { fprintf(stderr, "%s\n", dlerror()); return 3; }
-        if (versions) return checkGameVersions(library);
+        if (versions) {
+            int status = checkGameIdentity(library);
+            return status ? status : checkGameVersions(library);
+        }
+        if (constructor) return 0;
 
         typeof(&LimbusL10nOpenLanguage) openLanguage = dlsym(library, "LimbusL10nOpenLanguage");
         if (!openLanguage) return 4;

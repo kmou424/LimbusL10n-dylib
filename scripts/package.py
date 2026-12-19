@@ -53,7 +53,8 @@ EMPTY_OBJECT = re.compile(rb"(?:\xef\xbb\xbf)?[ \t\r\n]*\{[ \t\r\n]*\}[ \t\r\n]*
 USAGE = """\
 PlayCover 使用 PlayCover-MacCatalyst-arm64/LimbusL10n.dylib。
 已有 dylib 加载环境的 iOS arm64 使用 iOS-arm64/LimbusL10n.dylib。
-游戏须为 com.ProjectMoon.LimbusCompany 1.121.1（构建 1）。
+仅在游戏标识为 com.ProjectMoon.LimbusCompany 时启用。已验证 1.121.1（构建 1）。
+其他构建会记录兼容性警告并尝试加载，Unity 接口不兼容时停止注册。
 
 安装前退出游戏。在解压目录运行 shasum -a 256 -c SHA256SUMS（macOS）
 或 sha256sum -c SHA256SUMS（Linux），核对归档内容。

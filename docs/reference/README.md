@@ -2,11 +2,13 @@
 
 [文档索引](../README.md)
 
-## 游戏构建
+## 游戏标识与构建
 
-[`LimbusL10nUnsupportedGameReason`](../../src/LimbusL10n.h)从 bundle identifier、`CFBundleShortVersionString` 和 `CFBundleVersion` 判断是否启用。三个字段须为非空字符串，并精确匹配[源码列表](../../src/LimbusL10n.m)中的一行。当前支持 `com.ProjectMoon.LimbusCompany` `1.121.1`（构建 `1`）。判定成功返回 `nil`，否则返回诊断。启动入口在打开 Documents 和查找 Unity 之前应用该判定。
+[`LimbusL10nUnsupportedGameReason`](../../src/LimbusL10n.h)读取原始 `CFBundleIdentifier`，仅在它是精确匹配 `com.ProjectMoon.LimbusCompany` 的字符串时返回 `nil`。缺失、空值、非字符串及其他标识均记录 `disabled:` 并停止。启动入口在打开 Documents 或查找 Unity 前应用此判定。
 
-加入新构建前，记录合法取得的目标客户端的 SHA-256 和 `Info.plist` 三项标识，核对 [Unity 加载顺序、IL2CPP 导出、字段类型和签名、字体与文本的调用方和回退路径](../research/upstream-localization/2026-12-19-ios-loader.md)。用对应资源验证独立宿主和双平台产物，并在获得授权后验证真实游戏行为。
+[`LimbusL10nUntestedGameWarning`](../../src/LimbusL10n.h)将 `CFBundleShortVersionString = 1.121.1`、`CFBundleVersion = 1` 视为已验证基线。其他组合记录 `warning: untested game version` 后继续加载。任一字段缺失、为空或为非字符串时，警告指出对应的 `Info.plist` 键。所有版本均须通过相同的资源检查和动态 IL2CPP 检查。接口不兼容时停止注册，写入后复查失败时恢复先前结果。[加载与注册流程](../design/README.md)
+
+验证新构建时，记录合法取得的客户端 SHA-256 和 `Info.plist` 三项标识，核对 Unity 加载顺序、IL2CPP 导出、字段与方法类型、字体与文本调用及回退路径。用对应资源验证双平台产物及独立宿主，并在获得授权后验证真实游戏行为。[基线静态证据](../research/upstream-localization/2026-12-19-ios-loader.md)
 
 ## 本地资源
 
@@ -19,7 +21,7 @@
 | `replace` | 选填语言代码字符串，例如 `EN`。接受 2–8 位 ASCII 字母和可选的短横线或下划线分隔子标签。省略、`null` 或空字符串时不限制基础语言。非空值按完整代码且忽略大小写，与游戏当前的 `KR`、`EN` 或 `JP` 比较。语言不匹配或无法确认时，保持游戏原有语言。宿主资源入口仅检查配置和文件 |
 
 - `MainUIText.json` 和 `StoryData/1D101A.json` 须含非空 `dataList`。主界面条目使用非空字符串 `id`，剧情条目使用数值 `id`，两者均需字符串 `content`。其他 JSON 须为含 `dataList` 对象数组的 JSON 对象。
-- `Info/version.json` 可省略。存在时须含正整数 `version`，`notice` 如存在须为字符串。译文版本独立于游戏构建门禁。
+- `Info/version.json` 可省略。存在时须含正整数 `version`，`notice` 如存在须为字符串。译文版本独立于游戏版本。
 - 配置的字体须为 TrueType `.ttf`（`0x00010000`）或 OpenType CFF `.otf`（`OTTO`），字体表边界及校验和有效，并可由 CoreText 创建字体并读取 `A` 和 `9` 的轮廓。
 - Documents、配置、资源目录链和语言树拒绝符号链接。配置和资源文件必须为单链接普通文件。辅助普通文件计入限额。
 - 语言树最多 16,384 个条目，最多 16 层子目录。文件合计最多 256 MiB，单文件最多 64 MiB，JSON 单文件（含配置）最多 8 MiB。

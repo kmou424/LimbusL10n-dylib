@@ -314,24 +314,18 @@ NSURL *LimbusL10nOpenLanguage(NSURL *documents) {
     return openLanguage(documents, NULL, NULL, &failure);
 }
 
-static const struct {
-    NSString * __unsafe_unretained identifier;
-    NSString * __unsafe_unretained version;
-    NSString * __unsafe_unretained build;
-} supportedGames[] = {
-    {@"com.ProjectMoon.LimbusCompany", @"1.121.1", @"1"},
-};
-
-NSString *LimbusL10nUnsupportedGameReason(id identifier, id version, id build) {
+NSString *LimbusL10nUnsupportedGameReason(id identifier) {
     if (!isNonemptyString(identifier)) return @"missing or invalid CFBundleIdentifier";
-    if (!isNonemptyString(version)) return @"missing or invalid CFBundleShortVersionString";
-    if (!isNonemptyString(build)) return @"missing or invalid CFBundleVersion";
-    for (size_t i = 0; i < sizeof supportedGames / sizeof *supportedGames; ++i) {
-        if ([identifier isEqualToString:supportedGames[i].identifier] &&
-            [version isEqualToString:supportedGames[i].version] &&
-            [build isEqualToString:supportedGames[i].build]) return nil;
-    }
-    return [NSString stringWithFormat:@"unsupported game identity %@ %@ (%@)", identifier, version, build];
+    if ([identifier isEqualToString:@"com.ProjectMoon.LimbusCompany"]) return nil;
+    return [NSString stringWithFormat:@"unsupported CFBundleIdentifier %@", identifier];
+}
+
+NSString *LimbusL10nUntestedGameWarning(id version, id build) {
+    BOOL validVersion = isNonemptyString(version), validBuild = isNonemptyString(build);
+    if (validVersion && validBuild && [version isEqualToString:@"1.121.1"] && [build isEqualToString:@"1"]) return nil;
+    return [NSString stringWithFormat:@"untested game version %@ (%@); attempting best-effort localization",
+            validVersion ? version : @"missing or invalid CFBundleShortVersionString",
+            validBuild ? build : @"missing or invalid CFBundleVersion"];
 }
 
 // Resolve against the already loaded framework. No code addresses or managed
@@ -496,14 +490,14 @@ static void start(NSURL *root, NSURL *font, NSString *replace, unsigned attempts
 
 __attribute__((constructor)) static void initializeLanguage(void) {
     @autoreleasepool {
-        NSBundle *bundle = NSBundle.mainBundle;
-        NSString *reason = LimbusL10nUnsupportedGameReason(
-            bundle.bundleIdentifier, [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
-            [bundle objectForInfoDictionaryKey:@"CFBundleVersion"]);
+        NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+        NSString *reason = LimbusL10nUnsupportedGameReason(info[@"CFBundleIdentifier"]);
         if (reason) {
             NSLog(@"LimbusL10n: disabled: %@", reason);
             return;
         }
+        NSString *warning = LimbusL10nUntestedGameWarning(info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"]);
+        if (warning) NSLog(@"LimbusL10n: warning: %@", warning);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
                                                                    inDomains:NSUserDomainMask].firstObject;

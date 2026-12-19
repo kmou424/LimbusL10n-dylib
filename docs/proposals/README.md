@@ -13,7 +13,8 @@
 
 ## 已接受
 
-- [将本地化库更名并支持可移植语言包](proposed/2026-12-19-limbus-l10n-dylib/proposal.md)
+- [按游戏标识启用并尝试兼容其他构建](proposed/2026-12-19-game-build-compatibility/proposal.md)
+- [将本地化库更名并支持可移植语言包](proposed/2026-12-19-limbus-l10n-dylib/proposal.md) — 构建门禁以新方案为准。
 - [适配 PlayCover iOS 1.121.1 简中资源](proposed/2026-12-19-playcover-localization/proposal.md) — 双平台构建和独立宿主验证通过，真实游戏显示待验证。
 
 ## 已实现

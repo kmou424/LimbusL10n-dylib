@@ -38,4 +38,5 @@
 
 - LimbusL10n-dylib 面向 PlayCover 中运行的《边狱巴士》iOS 版，支持已有 dylib 加载环境下的自定义语言包。优先确认官方自定义语言机制。
 - 自有软件使用 [MIT License](LICENSE)。第三方译文、字体、游戏文件及个人运行日志保留在仓库之外。仅打包已核实再分发许可的资源，并在归档中保留许可、署名、来源及适用的非商业说明。[获准来源与范围](docs/proposals/proposed/2026-12-19-limbus-l10n-dylib/proposal.md)
+- 运行时仅允许 `com.ProjectMoon.LimbusCompany`，版本与构建用于兼容性提示。[游戏标识与构建](docs/reference/README.md#游戏标识与构建)
 - 本地验证使用用户已有合法环境，不涉及游戏逻辑、网络协议、账户数据、客户端保护或保护绕过。实际实现以获接受方案为准。
