@@ -65,8 +65,8 @@ config.json 和 LimbusCompany_Data/Lang/<target>。通过已有环境加载对�
 PACK_USAGE = """\
 本包已提供 Documents/LimbusL10n。请先核对 THIRD_PARTY_LICENSES/，再将
 LimbusL10n 目录复制到游戏容器的 Documents 中。避免覆盖已有配置，游戏运行中请保持资源不变。
-发行配置声明 replace=EN。当前版本尚未核实运行时语言查询。若希望启用，
-请先确认游戏基础语言为英文，再从 config.json 移除 replace 或将其设为 null。
+发行配置声明 replace=EN。启动游戏时，基础语言为英文才会注册此包。
+需要变更基础语言时，在游戏中选择英文后重新启动。
 """
 
 

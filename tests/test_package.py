@@ -52,7 +52,7 @@ class PackageTest(unittest.TestCase):
         for folder, _, platform in package.LIBRARIES:
             self.write(f"build/{folder}/{package.LIBRARY}", macho(platform))
         return subprocess.run([sys.executable, str(package.ROOT / "scripts/package.py"), *arguments],
-                              cwd=self.root, env={**os.environ, "VERSION": "v1.2.3"},
+                              cwd=self.root, env={**os.environ, "VERSION": "v0.1.0"},
                               capture_output=True, text=True)
 
     def check_hashes(self, archive):
@@ -60,6 +60,7 @@ class PackageTest(unittest.TestCase):
         for line in archive.read("SHA256SUMS").decode().splitlines():
             digest, name = line.split("  ", 1)
             self.assertEqual(digest, hashlib.sha256(archive.read(name)).hexdigest())
+            self.assertNotIn(name, checked)
             checked.add(name)
         self.assertEqual(checked, set(archive.namelist()) - {"SHA256SUMS"})
 
@@ -74,12 +75,13 @@ class PackageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "平台不匹配"):
             package.read_library(path, "Catalyst", package.PLATFORM_MACCATALYST)
 
-    def test_cli_writes_base_archive(self):
+    def test_cli_writes_base_archive_for_first_release_tag(self):
         base = self.cli()
         self.assertEqual(base.returncode, 0, base.stderr)
-        archive_path = self.root / "build/packages/LimbusL10n-dylib-v1.2.3.zip"
+        archive_path = self.root / "build/packages/LimbusL10n-dylib-v0.1.0.zip"
         with zipfile.ZipFile(archive_path) as archive:
             self.assertEqual(set(archive.namelist()), set(self.libraries) | {"LICENSE", "README.txt", "SHA256SUMS"})
+            self.assertEqual(archive.read("README.txt").splitlines()[0], b"LimbusL10n-dylib v0.1.0")
             self.assertEqual(archive.read("LICENSE"), (package.ROOT / "LICENSE").read_bytes())
             self.check_hashes(archive)
 

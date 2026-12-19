@@ -1,4 +1,5 @@
 #import "LimbusL10n.h"
+#import "LanguageMatch.h"
 #import <CoreText/CoreText.h>
 #import <dirent.h>
 #import <dlfcn.h>
@@ -341,8 +342,9 @@ typedef void *Ref;
     if (!name) return Rejected
 
 typedef enum { Waiting, Rejected, Active } State;
+enum { StaticMember = 0x10, ManagedBoolean = 0x02, ManagedInt32 = 0x08 };
 
-static State activate(void *handle, NSURL *root, NSURL *fontURL) {
+static State activate(void *handle, NSURL *root, NSURL *fontURL, NSString *replace, NSString **failure) {
     API(Ref, domain_get, void);
     API(Ref, thread_current, void);
     API(Ref, domain_assembly_open, Ref, const char *);
@@ -373,8 +375,59 @@ static State activate(void *handle, NSURL *root, NSURL *fontURL) {
     if (exception || !ready) return Rejected;
     if (!*(bool *)object_unbox(ready)) return Waiting;
 
-    const char *ns = "ProjectMoon.CustomLocalization";
     Ref image = assembly_get_image(game);
+    if (!image) return Rejected;
+    if (replace) {
+        *failure = @"active game language unavailable: incompatible IL2CPP language API";
+        API(bool, method_is_instance, Ref);
+        API(Ref, method_get_return_type, Ref);
+        API(bool, type_is_byref, Ref);
+        API(int, type_get_type, Ref);
+        API(bool, class_is_enum, Ref);
+        API(Ref, class_enum_basetype, Ref);
+        API(void, field_get_value, Ref, Ref, Ref);
+
+        Ref global = class_from_name(image, "", "GlobalGameManager");
+        Ref language = class_from_name(image, "", "LOCALIZE_LANGUAGE");
+        if (!global || !language || !class_is_enum(language)) return Rejected;
+        Ref base = class_enum_basetype(language);
+        if (!base || type_get_type(base) != ManagedInt32) return Rejected;
+        Ref getInstance = class_get_method_from_name(global, "get_Instance", 0);
+        Ref getLanguage = class_get_method_from_name(global, "get_Lang", 0);
+        Ref initialized = class_get_field_from_name(global, "_initByAwaken");
+        if (!getInstance || method_is_instance(getInstance) || !getLanguage || !method_is_instance(getLanguage) ||
+            !initialized || (field_get_flags(initialized) & StaticMember)) return Rejected;
+        Ref instanceType = method_get_return_type(getInstance);
+        Ref languageType = method_get_return_type(getLanguage);
+        Ref initializedType = field_get_type(initialized);
+        if (!instanceType || type_is_byref(instanceType) || class_from_type(instanceType) != global ||
+            !languageType || type_is_byref(languageType) || class_from_type(languageType) != language ||
+            !initializedType || type_is_byref(initializedType) || type_get_type(initializedType) != ManagedBoolean) {
+            return Rejected;
+        }
+
+        Ref instance = runtime_invoke(getInstance, NULL, NULL, &exception);
+        if (exception || (instance && object_get_class(instance) != global)) {
+            *failure = @"active game language unavailable: GlobalGameManager.get_Instance failed";
+            return Rejected;
+        }
+        bool awake = false;
+        if (instance) field_get_value(instance, initialized, &awake);
+        if (!awake) {
+            *failure = @"active game language unavailable: GlobalGameManager.Awake did not finish";
+            return Waiting;
+        }
+
+        Ref value = runtime_invoke(getLanguage, instance, NULL, &exception);
+        if (exception || (value && object_get_class(value) != language)) {
+            *failure = @"active game language unavailable: GlobalGameManager.get_Lang failed";
+            return Rejected;
+        }
+        *failure = LimbusL10nReplacementFailure(replace, value ? object_unbox(value) : NULL);
+        if (*failure) return Rejected;
+    }
+
+    const char *ns = "ProjectMoon.CustomLocalization";
     Ref manager = class_from_name(image, ns, "CustomLocalizeManager");
     Ref result = class_from_name(image, ns, "SearchResult");
     if (!manager || !result) return Rejected;
@@ -382,7 +435,7 @@ static State activate(void *handle, NSURL *root, NSURL *fontURL) {
     Ref usingCustom = class_get_method_from_name(manager, "IsUsing", 0);
     Ref empty = class_get_method_from_name(result, "GetEmptyInited", 0);
     Ref get = class_get_method_from_name(manager, "Get", 0);
-    if (!data || !(field_get_flags(data) & 0x10) || class_from_type(field_get_type(data)) != result ||
+    if (!data || !(field_get_flags(data) & StaticMember) || class_from_type(field_get_type(data)) != result ||
         !usingCustom || !empty || !get) return Rejected;
     Ref inUse = runtime_invoke(usingCustom, NULL, NULL, &exception);
     if (exception || !inUse || *(bool *)object_unbox(inUse)) return Rejected;
@@ -397,7 +450,7 @@ static State activate(void *handle, NSURL *root, NSURL *fontURL) {
     Ref fields[5];
     for (int i = 0; i < 5; ++i) {
         fields[i] = class_get_field_from_name(result, names[i]);
-        if (!fields[i] || (field_get_flags(fields[i]) & 0x10)) return Rejected;
+        if (!fields[i] || (field_get_flags(fields[i]) & StaticMember)) return Rejected;
     }
     if (fontURL) {
         Ref load = class_get_method_from_name(manager, "TryLoadFont", 5);
@@ -425,18 +478,19 @@ static State activate(void *handle, NSURL *root, NSURL *fontURL) {
     return Rejected;
 }
 
-static void start(NSURL *root, NSURL *font, unsigned attempts) {
+static void start(NSURL *root, NSURL *font, NSString *replace, unsigned attempts) {
     NSString *binary = [NSBundle.mainBundle.privateFrameworksPath
         stringByAppendingPathComponent:@"UnityFramework.framework/UnityFramework"];
     void *handle = dlopen(binary.fileSystemRepresentation, RTLD_NOLOAD | RTLD_LAZY);
-    State state = handle ? activate(handle, root, font) : Waiting;
+    NSString *failure = replace ? @"active game language unavailable: Unity runtime cannot be queried" : nil;
+    State state = handle ? activate(handle, root, font, replace, &failure) : Waiting;
     if (handle) dlclose(handle);
     if (state == Waiting && attempts) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            start(root, font, attempts - 1);
+            start(root, font, replace, attempts - 1);
         });
     } else {
-        NSLog(@"LimbusL10n: %@", state == Active ? @"language registered" : @"Unity localization unavailable");
+        NSLog(@"LimbusL10n: %@", state == Active ? @"language registered" : (failure ?: @"Unity localization unavailable"));
     }
 }
 
@@ -460,11 +514,7 @@ __attribute__((constructor)) static void initializeLanguage(void) {
                 NSLog(@"LimbusL10n: resources rejected in Documents/LimbusL10n: %@", failure);
                 return;
             }
-            if (replace) {
-                NSLog(@"LimbusL10n: active game language unavailable for replace=%@", replace);
-                return;
-            }
-            dispatch_async(dispatch_get_main_queue(), ^{ start(root, font, 600); });
+            dispatch_async(dispatch_get_main_queue(), ^{ start(root, font, replace, 600); });
         });
     }
 }

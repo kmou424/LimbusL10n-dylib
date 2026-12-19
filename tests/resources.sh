@@ -11,9 +11,10 @@ trap 'rm -rf "$work"' EXIT
 constructor_log=$(build/host versions 2>&1)
 printf '%s\n' "$constructor_log"
 printf '%s\n' "$constructor_log" | grep -q 'LimbusL10n: disabled:'
-if printf '%s\n' "$constructor_log" | grep -Eq 'LimbusL10n: (resources rejected|active game language unavailable|Unity localization unavailable|language registered)'; then
+if printf '%s\n' "$constructor_log" | grep -Eq 'LimbusL10n: (resources rejected|active game language|Unity localization unavailable|language registered)'; then
     exit 1
 fi
+build/host replace
 build/host "$1" on "$target"
 documents=$work/Documents
 config=$documents/LimbusL10n/config.json
@@ -46,7 +47,8 @@ if [ -n "$font_path" ]; then
     mv "$root/$font_path" "$work/optional-font"
 fi
 for body in '{"target":"es-Test"}' '{"target":"es-Test","font":null,"replace":null}' \
-            '{"target":"es-Test","font":"","replace":""}' '{"target":"es-Test","replace":"EN"}'; do
+            '{"target":"es-Test","font":"","replace":""}' '{"target":"es-Test","replace":"eN"}' \
+            '{"target":"es-Test","replace":"en-US"}'; do
     printf '%s' "$body" > "$config"
     build/host "$documents" on es-Test
 done

@@ -20,16 +20,24 @@ jobs:
           python-version: '3.12'
       - name: Build both arm64 libraries and the Catalyst test host
         run: make all build/host
-      - name: Test the packager
-        run: python3 -m unittest tests/test_package.py
+      - name: Test game identity, language matching and packaging
+        run: |
+          build/host versions
+          build/host replace
+          python3 -m unittest tests/test_package.py
       - name: Install 7-Zip for the two audited Sarasa font archives
         run: |
           if ! command -v 7zz && ! command -v 7z; then
             brew install sevenzip
           fi
       - name: Package the library and four approved language packs
+        shell: bash
         run: |
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              printf 'Invalid release tag: %s (expected v<major>.<minor>.<patch>)\n' "$GITHUB_REF_NAME" >&2
+              exit 1
+            fi
             export VERSION="$GITHUB_REF_NAME"
           fi
           python3 scripts/package.py --pack all
@@ -63,9 +71,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+        shell: bash
         run: |
-          if gh release view -- "$TAG" >/dev/null; then
+          {
+            printf '\n<!-- limbusl10n-assets:start -->\n\n'
+            printf '%s\n' 'LimbusL10n-dylib is MIT-licensed.'
+            printf '\n%s\n' 'The zh-CN, zh-Hant, es, and pt-BR portable packs aggregate licensed upstream translations and fonts where included. Each pack contains its sources and terms in THIRD_PARTY_LICENSES/.'
+            printf '\n%s\n\n%s\n' '### SHA-256 of release ZIPs' '```text'
+            sha256sum packages/*.zip | sed 's/  packages\//  /'
+            printf '%s\n\n%s\n' '```' '<!-- limbusl10n-assets:end -->'
+          } > release-assets.md
+          if gh release view --json body --jq .body -- "$TAG" > existing-notes.md; then
             gh release upload "$TAG" packages/*.zip
+            sed '/^<!-- limbusl10n-assets:start -->$/,/^<!-- limbusl10n-assets:end -->$/d' existing-notes.md > release-notes.md
+            cat release-assets.md >> release-notes.md
+            gh release edit "$TAG" --notes-file release-notes.md
           else
-            gh release create --verify-tag --title "$TAG" -- "$TAG" packages/*.zip
+            gh release create --verify-tag --title "$TAG" --notes-file release-assets.md -- "$TAG" packages/*.zip
           fi

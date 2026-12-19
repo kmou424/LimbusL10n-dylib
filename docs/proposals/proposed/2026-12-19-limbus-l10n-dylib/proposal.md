@@ -40,3 +40,7 @@ Accepted: 2026-12-19
 2026-12-19 在 Apple Silicon、Xcode SDK 27.3 的隔离目录构建两份 arm64 dylib。`vtool` 确认 MACCATALYST 和 IOS 平台及 15.0 部署目标，`otool -D` 确认 `@rpath/LimbusL10n.dylib`。在线生成基础 ZIP 和四份便携 ZIP，核对 SHA-256，四个语言包均通过 Catalyst 宿主资源校验。西语上游的 16 个非关键空 JSON 占位对象在打包时省略。简中 TTF 与独立葡语 OTF 验证输入分别通过 `make test DOCUMENTS=…`。葡语 OTF 只用于隔离验证，便携包省略了西语和葡语的未核实字体。
 
 Python 离线打包单测、Markdown 链接与方案事件、YAML 解析和 `actionlint` 通过。当前仍缺少活动内置语言读取接口的 IPA 元数据和签名证据，非空 `replace` 仅校验并阻止自动注册。Unity 真实游戏注册、无字体显示和回退、iOS 设备加载以及 GitHub Actions 实际运行仍待独立验证。
+
+2026-12-19 复核同一 IPA 的 [内置语言接口和启动顺序](../../../research/upstream-localization/2026-12-19-ios-active-language.md)。非空 `replace` 等待 `GlobalGameManager._initByAwaken`，按 `get_Lang` 的 `KR`、`EN` 或 `JP` 完整匹配。匹配忽略大小写，未就绪、无法读取或未知值时停止注册。保留精确游戏构建门禁。
+
+Kotone 上以 Xcode SDK 27.3 和 [Source Sans 3 3.052R](https://github.com/adobe-fonts/source-sans/tree/3.052R) 的 TTF、OTF 各运行一次 `make test DOCUMENTS=…`，双平台产物、17 个构建标识用例、13 个语言匹配用例和资源边界验证通过。`vtool` 和 `otool -D` 确认平台与安装名。`python3 -m unittest tests/test_package.py`、Markdown 链接与方案事件、发布工作流 YAML 和 `actionlint` 均通过。校验了基础 ZIP 内的清单，以及发布正文对五个测试 ZIP 生成的 SHA-256。真实游戏启动注册和早期缓存覆盖、iOS 设备以及 GitHub Actions 实际发布仍待验证。

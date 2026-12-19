@@ -12,15 +12,15 @@ package package-only: export VERSION := $(VERSION)
 package package-only:
 	python3 scripts/package.py
 
-build/maccatalyst/LimbusL10n.dylib: src/LimbusL10n.m src/LimbusL10n.h Makefile
+build/maccatalyst/LimbusL10n.dylib: src/LimbusL10n.m src/LimbusL10n.h src/LanguageMatch.h Makefile
 	mkdir -p $(@D)
 	$(CATALYST_CLANG) $(FLAGS) $(LIB) $< -o $@
 
-build/ios/LimbusL10n.dylib: src/LimbusL10n.m src/LimbusL10n.h Makefile
+build/ios/LimbusL10n.dylib: src/LimbusL10n.m src/LimbusL10n.h src/LanguageMatch.h Makefile
 	mkdir -p $(@D)
 	$(IOS_CLANG) $(FLAGS) $(LIB) $< -o $@
 
-build/host: tests/host.m src/LimbusL10n.h Makefile
+build/host: tests/host.m src/LimbusL10n.h src/LanguageMatch.h Makefile
 	mkdir -p $(@D)
 	$(CATALYST_CLANG) $(FLAGS) -Isrc $< -o $@
 

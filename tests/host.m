@@ -1,4 +1,5 @@
 #import "../src/LimbusL10n.h"
+#import "../src/LanguageMatch.h"
 #import <stdio.h>
 #import <string.h>
 #import <dlfcn.h>
@@ -45,8 +46,42 @@ static int checkGameVersions(void *library) {
     return 0;
 }
 
+static int checkReplacement(void) {
+    const struct {
+        NSString * __unsafe_unretained replace;
+        int32_t language;
+        BOOL available;
+        NSString * __unsafe_unretained expected;
+    } cases[] = {
+        {nil, 0, NO, nil},
+        {@"", 0, NO, nil},
+        {@"KR", 0, YES, nil},
+        {@"eN", 1, YES, nil},
+        {@"jp", 2, YES, nil},
+        {@"EN", 2, YES, @"JP does not match replace=EN"},
+        {@"en-US", 1, YES, @"EN does not match replace=en-US"},
+        {@"XY", 1, YES, @"EN does not match replace=XY"},
+        {@"EN", 0, NO, @"returned no value"},
+        {@"KR", 0, NO, @"returned no value"},
+        {@"NONE", 3, YES, @"unexpected LOCALIZE_LANGUAGE 3"},
+        {@"EN", -1, YES, @"unexpected LOCALIZE_LANGUAGE -1"},
+        {@"EN", INT32_MAX, YES, @"unexpected LOCALIZE_LANGUAGE 2147483647"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        NSString *actual = LimbusL10nReplacementFailure(cases[i].replace, cases[i].available ? &cases[i].language : NULL);
+        NSString *expected = cases[i].expected;
+        if (expected ? ![actual containsString:expected] : actual != nil) {
+            fprintf(stderr, "replace case %zu: unexpected match result\n", i + 1);
+            return 8;
+        }
+    }
+    printf("%zu built-in language matching cases OK\n", sizeof cases / sizeof *cases);
+    return 0;
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
+        if (argc == 2 && !strcmp(argv[1], "replace")) return checkReplacement();
         BOOL versions = argc == 2 && !strcmp(argv[1], "versions");
         BOOL reject = argc == 3 && !strcmp(argv[2], "off");
         BOOL accept = argc == 4 && !strcmp(argv[2], "on");
