@@ -53,12 +53,27 @@ game='"com.ProjectMoon.LimbusCompany"'
 warning='warning: untested game version'
 attempt='attempting best-effort localization'
 check_constructor 'foreign bundle' 'disabled: unsupported CFBundleIdentifier com.example.other' '"com.example.other"' null null
-check_constructor 'verified build' '' "$game" '"1.121.1"' '"1"'
 check_constructor 'newer version' "$warning 1.122.0 (1); $attempt" "$game" '"1.122.0"' '"1"'
 check_constructor 'other build' "$warning 1.121.1 (2); $attempt" "$game" '"1.121.1"' '"2"'
 check_constructor 'missing version and build' \
     "$warning missing or invalid CFBundleShortVersionString (missing or invalid CFBundleVersion); $attempt" "$game" null null
+check_constructor 'verified build' '' "$game" '"1.121.1"' '"1"'
 build/host replace
+
+startup=$fixture_home/Documents/LimbusL10n
+startup_pack=$startup/LimbusCompany_Data/Lang/fixture
+mkdir -p "$startup_pack/StoryData"
+printf '%s\n' '{"target":"fixture","replace":"EN"}' > "$startup/config.json"
+printf '%s\n' '{"dataList":[{"id":"Title","content":"Fixture"}]}' > "$startup_pack/MainUIText.json"
+printf '%s\n' '{"dataList":[{"id":1,"content":"Fixture"}]}' > "$startup_pack/StoryData/1D101A.json"
+# Supply the saved choice through a volatile preference in the isolated bundle.
+if ! startup_log=$(CFFIXED_USER_HOME="$fixture_home" "$app/MacOS/host" constructor "$fixture_home/Documents" \
+        '{"_isLangSaved":true,"_language":2}' 2>&1) ||
+        ! printf '%s\n' "$startup_log" | grep -Fq 'LimbusL10n: active game language JP does not match replace=EN'; then
+    printf '%s\n' "$startup_log" >&2
+    exit 1
+fi
+printf '%s\n' 'constructor rejects a saved language mismatch before Unity loads'
 build/host "$1" on "$target"
 documents=$work/Documents
 config=$documents/LimbusL10n/config.json

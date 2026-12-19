@@ -68,47 +68,75 @@ static int checkGameVersions(void *library) {
     return 0;
 }
 
-static int checkReplacement(void) {
+static int checkReplacement(void *library) {
+    typeof(&LimbusL10nReplacementFailure) failure = dlsym(library, "LimbusL10nReplacementFailure");
+    if (!failure) return 4;
+    NSString *const unavailable = @"active game language unavailable:";
+    NSString *const missing = @"missing or unreadable LocalSave.LocalGameOptionData";
+    NSString *const invalidJSON = @"invalid LocalSave.LocalGameOptionData JSON object";
+    NSString *const unsaved = @"_isLangSaved must be true";
+    NSString *const invalidLanguage = @"_language must be an integer";
+    NSString *const unknownLanguage = @"unknown _language value";
+    NSString *const korean = @"{\"_isLangSaved\":true,\"_language\":0}";
+    NSString *const english = @"{\"_isLangSaved\":true,\"_language\":1}";
+    NSString *const japanese = @"{\"_isLangSaved\":true,\"_language\":2}";
+    NSString *const none = @"{\"_isLangSaved\":true,\"_language\":3}";
     const struct {
         NSString * __unsafe_unretained replace;
-        int32_t language;
-        BOOL available;
+        NSString * __unsafe_unretained preference;
         NSString * __unsafe_unretained expected;
     } cases[] = {
-        {nil, 0, NO, nil},
-        {@"", 0, NO, nil},
-        {@"KR", 0, YES, nil},
-        {@"eN", 1, YES, nil},
-        {@"jp", 2, YES, nil},
-        {@"EN", 2, YES, @"JP does not match replace=EN"},
-        {@"en-US", 1, YES, @"EN does not match replace=en-US"},
-        {@"XY", 1, YES, @"EN does not match replace=XY"},
-        {@"EN", 0, NO, @"returned no value"},
-        {@"KR", 0, NO, @"returned no value"},
-        {@"NONE", 3, YES, @"unexpected LOCALIZE_LANGUAGE 3"},
-        {@"EN", -1, YES, @"unexpected LOCALIZE_LANGUAGE -1"},
-        {@"EN", INT32_MAX, YES, @"unexpected LOCALIZE_LANGUAGE 2147483647"},
+        {nil, nil, nil},
+        {@"", @"{", nil},
+        {@"EN", nil, missing},
+        {@"EN", @"{", invalidJSON},
+        {@"EN", @"[]", invalidJSON},
+        {@"EN", @"{\"_language\":1}", unsaved},
+        {@"KR", @"{\"_isLangSaved\":false,\"_language\":0}", unsaved},
+        {@"EN", @"{\"_isLangSaved\":1,\"_language\":1}", unsaved},
+        {@"EN", @"{\"_isLangSaved\":\"true\",\"_language\":1}", unsaved},
+        {@"KR", @"{\"_isLangSaved\":true}", invalidLanguage},
+        {@"EN", @"{\"_isLangSaved\":true,\"_language\":true}", invalidLanguage},
+        {@"KR", @"{\"_isLangSaved\":true,\"_language\":false}", invalidLanguage},
+        {@"EN", @"{\"_isLangSaved\":true,\"_language\":\"1\"}", invalidLanguage},
+        {@"EN", @"{\"_isLangSaved\":true,\"_language\":1.5}", invalidLanguage},
+        {@"EN", @"{\"_isLangSaved\":true,\"_language\":1.000000000000000001}", invalidLanguage},
+        {@"EN", @"{\"_isLangSaved\":true,\"_language\":1e0}", invalidLanguage},
+        {@"KR", @"{\"_isLangSaved\":true,\"_language\":1e-400}", invalidLanguage},
+        {@"EN", @"{\"_isLangSaved\":true,\"_language\":1e400}", unavailable},
+        {@"EN", @"{\"_isLangSaved\":true,\"_language\":-1}", unknownLanguage},
+        {@"EN", @"{\"_isLangSaved\":true,\"_language\":4}", unknownLanguage},
+        {@"EN", @"{\"_isLangSaved\":true,\"_language\":4294967297}", unknownLanguage},
+        {@"kr", korean, nil},
+        {@"eN", english, nil},
+        {@"jp", japanese, nil},
+        {@"NoNe", none, nil},
+        {@"EN", korean, @"KR does not match replace=EN"},
+        {@"en-US", english, @"EN does not match replace=en-US"},
+        {@"EN", japanese, @"JP does not match replace=EN"},
+        {@"EN", none, @"NONE does not match replace=EN"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
-        NSString *actual = LimbusL10nReplacementFailure(cases[i].replace, cases[i].available ? &cases[i].language : NULL);
+        NSString *actual = failure(cases[i].replace, cases[i].preference);
         NSString *expected = cases[i].expected;
         if (expected ? ![actual containsString:expected] : actual != nil) {
-            fprintf(stderr, "replace case %zu: unexpected match result\n", i + 1);
+            fprintf(stderr, "replace case %zu: expected %s, got %s\n", i + 1,
+                    expected ? expected.UTF8String : "a match", actual ? actual.UTF8String : "a match");
             return 8;
         }
     }
-    printf("%zu built-in language matching cases OK\n", sizeof cases / sizeof *cases);
+    printf("%zu saved language cases OK\n", sizeof cases / sizeof *cases);
     return 0;
 }
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        if (argc == 2 && !strcmp(argv[1], "replace")) return checkReplacement();
         BOOL versions = argc == 2 && !strcmp(argv[1], "versions");
-        BOOL constructor = argc == 3 && !strcmp(argv[1], "constructor");
+        BOOL replace = argc == 2 && !strcmp(argv[1], "replace");
+        BOOL constructor = (argc == 3 || argc == 4) && !strcmp(argv[1], "constructor");
         BOOL reject = argc == 3 && !strcmp(argv[2], "off");
         BOOL accept = argc == 4 && !strcmp(argv[2], "on");
-        if (!versions && !constructor && !reject && !accept) return 2;
+        if (!versions && !replace && !constructor && !reject && !accept) return 2;
         if (constructor) {
             NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
                                                                    inDomains:NSUserDomainMask].firstObject;
@@ -118,13 +146,23 @@ int main(int argc, const char **argv) {
                 return 9;
             }
         }
+        BOOL checkStartupLanguage = constructor && argc == 4;
+        if (checkStartupLanguage) {
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            [defaults removeVolatileDomainForName:NSArgumentDomain];
+            [defaults setVolatileDomain:@{@"LocalSave.LocalGameOptionData": @(argv[3])} forName:NSArgumentDomain];
+        }
         void *library = dlopen("build/maccatalyst/LimbusL10n.dylib", RTLD_NOW | RTLD_LOCAL);
         if (!library) { fprintf(stderr, "%s\n", dlerror()); return 3; }
         if (versions) {
             int status = checkGameIdentity(library);
             return status ? status : checkGameVersions(library);
         }
-        if (constructor) return 0;
+        if (replace) return checkReplacement(library);
+        if (constructor) {
+            if (checkStartupLanguage) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
+            return 0;
+        }
 
         typeof(&LimbusL10nOpenLanguage) openLanguage = dlsym(library, "LimbusL10nOpenLanguage");
         if (!openLanguage) return 4;

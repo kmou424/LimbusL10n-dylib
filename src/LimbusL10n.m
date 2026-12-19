@@ -328,6 +328,36 @@ NSString *LimbusL10nUntestedGameWarning(id version, id build) {
             validBuild ? build : @"missing or invalid CFBundleVersion"];
 }
 
+NSString *LimbusL10nReplacementFailure(NSString *replace, NSString *saved) {
+    if (!replace.length) return nil;
+
+    NSData *data = [saved dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data) return @"active game language unavailable: missing or unreadable LocalSave.LocalGameOptionData";
+    id options = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![options isKindOfClass:NSDictionary.class]) {
+        return @"active game language unavailable: invalid LocalSave.LocalGameOptionData JSON object";
+    }
+    if (options[@"_isLangSaved"] != (__bridge id)kCFBooleanTrue) {
+        return @"active game language unavailable: _isLangSaved must be true";
+    }
+
+    NSNumber *language = options[@"_language"];
+    // Unity serializes the enum as an integer. A JSON float may have rounded to a supported code.
+    if (!isNumber(language) || CFNumberIsFloatType((__bridge CFNumberRef)language)) {
+        return @"active game language unavailable: _language must be an integer";
+    }
+
+    // Assembly-CSharp.LOCALIZE_LANGUAGE (1.121.1 build 1).
+    static NSString *const codes[] = {@"KR", @"EN", @"JP", @"NONE"};
+    long long value = language.longLongValue;
+    if (value < 0 || (unsigned long long)value >= sizeof codes / sizeof *codes) {
+        return @"active game language unavailable: unknown _language value";
+    }
+    NSString *code = codes[(NSUInteger)value];
+    if ([code caseInsensitiveCompare:replace] == NSOrderedSame) return nil;
+    return [NSString stringWithFormat:@"active game language %@ does not match replace=%@", code, replace];
+}
+
 // Resolve against the already loaded framework. No code addresses or managed
 // object offsets are carried over from the inspected build.
 typedef void *Ref;
@@ -336,9 +366,9 @@ typedef void *Ref;
     if (!name) return Rejected
 
 typedef enum { Waiting, Rejected, Active } State;
-enum { StaticMember = 0x10, ManagedBoolean = 0x02, ManagedInt32 = 0x08 };
+enum { StaticMember = 0x10 };
 
-static State activate(void *handle, NSURL *root, NSURL *fontURL, NSString *replace, NSString **failure) {
+static State activate(void *handle, NSURL *root, NSURL *fontURL) {
     API(Ref, domain_get, void);
     API(Ref, thread_current, void);
     API(Ref, domain_assembly_open, Ref, const char *);
@@ -371,56 +401,6 @@ static State activate(void *handle, NSURL *root, NSURL *fontURL, NSString *repla
 
     Ref image = assembly_get_image(game);
     if (!image) return Rejected;
-    if (replace) {
-        *failure = @"active game language unavailable: incompatible IL2CPP language API";
-        API(bool, method_is_instance, Ref);
-        API(Ref, method_get_return_type, Ref);
-        API(bool, type_is_byref, Ref);
-        API(int, type_get_type, Ref);
-        API(bool, class_is_enum, Ref);
-        API(Ref, class_enum_basetype, Ref);
-        API(void, field_get_value, Ref, Ref, Ref);
-
-        Ref global = class_from_name(image, "", "GlobalGameManager");
-        Ref language = class_from_name(image, "", "LOCALIZE_LANGUAGE");
-        if (!global || !language || !class_is_enum(language)) return Rejected;
-        Ref base = class_enum_basetype(language);
-        if (!base || type_get_type(base) != ManagedInt32) return Rejected;
-        Ref getInstance = class_get_method_from_name(global, "get_Instance", 0);
-        Ref getLanguage = class_get_method_from_name(global, "get_Lang", 0);
-        Ref initialized = class_get_field_from_name(global, "_initByAwaken");
-        if (!getInstance || method_is_instance(getInstance) || !getLanguage || !method_is_instance(getLanguage) ||
-            !initialized || (field_get_flags(initialized) & StaticMember)) return Rejected;
-        Ref instanceType = method_get_return_type(getInstance);
-        Ref languageType = method_get_return_type(getLanguage);
-        Ref initializedType = field_get_type(initialized);
-        if (!instanceType || type_is_byref(instanceType) || class_from_type(instanceType) != global ||
-            !languageType || type_is_byref(languageType) || class_from_type(languageType) != language ||
-            !initializedType || type_is_byref(initializedType) || type_get_type(initializedType) != ManagedBoolean) {
-            return Rejected;
-        }
-
-        Ref instance = runtime_invoke(getInstance, NULL, NULL, &exception);
-        if (exception || (instance && object_get_class(instance) != global)) {
-            *failure = @"active game language unavailable: GlobalGameManager.get_Instance failed";
-            return Rejected;
-        }
-        bool awake = false;
-        if (instance) field_get_value(instance, initialized, &awake);
-        if (!awake) {
-            *failure = @"active game language unavailable: GlobalGameManager.Awake did not finish";
-            return Waiting;
-        }
-
-        Ref value = runtime_invoke(getLanguage, instance, NULL, &exception);
-        if (exception || (value && object_get_class(value) != language)) {
-            *failure = @"active game language unavailable: GlobalGameManager.get_Lang failed";
-            return Rejected;
-        }
-        *failure = LimbusL10nReplacementFailure(replace, value ? object_unbox(value) : NULL);
-        if (*failure) return Rejected;
-    }
-
     const char *ns = "ProjectMoon.CustomLocalization";
     Ref manager = class_from_name(image, ns, "CustomLocalizeManager");
     Ref result = class_from_name(image, ns, "SearchResult");
@@ -472,19 +452,18 @@ static State activate(void *handle, NSURL *root, NSURL *fontURL, NSString *repla
     return Rejected;
 }
 
-static void start(NSURL *root, NSURL *font, NSString *replace, unsigned attempts) {
+static void start(NSURL *root, NSURL *font, unsigned attempts) {
     NSString *binary = [NSBundle.mainBundle.privateFrameworksPath
         stringByAppendingPathComponent:@"UnityFramework.framework/UnityFramework"];
     void *handle = dlopen(binary.fileSystemRepresentation, RTLD_NOLOAD | RTLD_LAZY);
-    NSString *failure = replace ? @"active game language unavailable: Unity runtime cannot be queried" : nil;
-    State state = handle ? activate(handle, root, font, replace, &failure) : Waiting;
+    State state = handle ? activate(handle, root, font) : Waiting;
     if (handle) dlclose(handle);
     if (state == Waiting && attempts) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            start(root, font, replace, attempts - 1);
+            start(root, font, attempts - 1);
         });
     } else {
-        NSLog(@"LimbusL10n: %@", state == Active ? @"language registered" : (failure ?: @"Unity localization unavailable"));
+        NSLog(@"LimbusL10n: %@", state == Active ? @"language registered" : @"Unity localization unavailable");
     }
 }
 
@@ -508,7 +487,15 @@ __attribute__((constructor)) static void initializeLanguage(void) {
                 NSLog(@"LimbusL10n: resources rejected in Documents/LimbusL10n: %@", failure);
                 return;
             }
-            dispatch_async(dispatch_get_main_queue(), ^{ start(root, font, replace, 600); });
+            if (replace) {
+                NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"LocalSave.LocalGameOptionData"];
+                failure = LimbusL10nReplacementFailure(replace, saved);
+                if (failure) {
+                    NSLog(@"LimbusL10n: %@", failure);
+                    return;
+                }
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{ start(root, font, 600); });
         });
     }
 }
