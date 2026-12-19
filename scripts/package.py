@@ -216,7 +216,11 @@ def language_files(files):
 
 
 def open_url(url):
-    return urlopen(Request(url, headers={"User-Agent": PROJECT}), timeout=60)
+    headers = {"User-Agent": PROJECT}
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token and url.startswith("https://api.github.com/"):
+        headers["Authorization"] = f"Bearer {token}"
+    return urlopen(Request(url, headers=headers), timeout=60)
 
 
 def read_limited(stream, limit):

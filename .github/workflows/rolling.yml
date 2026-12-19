@@ -115,6 +115,7 @@ jobs:
         working-directory: stable
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 ../tooling/scripts/package.py --pack all
       - name: Verify resolved versions and validate each pack in the Catalyst host
         working-directory: stable
