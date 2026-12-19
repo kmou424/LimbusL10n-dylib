@@ -1,0 +1,45 @@
+{
+  "zh-CN": {
+    "repository": "LocalizeLimbusCompany/LocalizeLimbusCompany",
+    "asset": "LimbusLocalize_*.zip",
+    "attribution": "Localize Limbus Company (都市零协会)",
+    "content_license": "CC BY-NC-SA 4.0",
+    "licenses": {"LICENSE": "8a364221b9e8b9e3caa28c62c655abfa717982ce2c39dcd810b78d6650f5e6db"},
+    "font": {
+      "locale": "SC",
+      "archive_sha256": "fbadbce7f991f4564e26b6c48802d016a18814bdebc34e249e4c9dfbd6b34ed6",
+      "sha256": "a56a06f1af27726bc5def015b61deecbbdf5ae6d954a91b1131d8a17290def35"
+    }
+  },
+  "zh-Hant": {
+    "repository": "LimbusTraditionalMandarin/storyline",
+    "asset": "Hant.zip",
+    "attribution": "Limbus Traditional Mandarin, adapted from Localize Limbus Company (都市零协会)",
+    "content_license": "CC BY-NC-SA 4.0",
+    "licenses": {
+      "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "LICENSE-CONTENT": "d32432d729d41d82476ac5c4b520a4e58d9c8d465211a77c52b619b25943da8b"
+    },
+    "font": {
+      "locale": "TC",
+      "archive_sha256": "fbb6fbc9721d91707cd3ed4c4bcf21c850432a5c9f142e0dea2edccce0052008",
+      "sha256": "ebc68eacc8e122d6b071fab625d33532c3f31d0d0114a54f6b75ac39d0ab6154"
+    }
+  },
+  "es": {
+    "repository": "Dreams-Office/LimbusCompanySpanishTranslationTeam",
+    "asset": "LCSTT-*.zip",
+    "attribution": "Limbus Company Spanish Translation Team (Dreams Office)",
+    "content_license": "MIT",
+    "licenses": {"LICENSE": "dcfeafe258463a694b312aa241b0f277a25ed570dd65e693e3a51f1c16a7990f"},
+    "credits": "Lang/Creditos - Readme.txt"
+  },
+  "pt-BR": {
+    "repository": "Eike-Felipe/CLT-District_Limbus-Brasil",
+    "asset": "*.zip",
+    "attribution": "Limbus Company Brazilian Translation Team (CLT District)",
+    "content_license": "MIT",
+    "licenses": {"LICENSE": "73e830dd52f54836405f56aebfd05ed0e14d8c47e7d07e6661cd9deaff5a1aec"},
+    "credits": "Lang/Créditos.txt"
+  }
+}

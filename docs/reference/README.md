@@ -4,22 +4,24 @@
 
 ## 游戏构建
 
-[`LimbusCNUnsupportedGameReason`](../../src/LimbusCN.h)从 bundle identifier、`CFBundleShortVersionString` 和 `CFBundleVersion` 判断是否启用。三个字段须为非空字符串，并精确匹配[源码列表](../../src/LimbusCN.m)中的一行。当前支持 `com.ProjectMoon.LimbusCompany` `1.121.1`（构建 `1`）。判定成功返回 `nil`，否则返回诊断。启动入口在打开 Documents 和查找 Unity 之前应用该判定。
+[`LimbusL10nUnsupportedGameReason`](../../src/LimbusL10n.h)从 bundle identifier、`CFBundleShortVersionString` 和 `CFBundleVersion` 判断是否启用。三个字段须为非空字符串，并精确匹配[源码列表](../../src/LimbusL10n.m)中的一行。当前支持 `com.ProjectMoon.LimbusCompany` `1.121.1`（构建 `1`）。判定成功返回 `nil`，否则返回诊断。启动入口在打开 Documents 和查找 Unity 之前应用该判定。
 
-加入新构建前，记录合法取得的目标客户端的 SHA-256 和 `Info.plist` 三项标识，核对 [Unity 加载顺序、IL2CPP 导出、字段类型和签名、字体与文本的调用方和回退路径](../research/upstream-localization/2026-12-19-ios-loader.md)。用对应资源验证独立宿主和双平台产物，补充门禁边界用例。在获得授权后验证真实游戏的启动、主界面、剧情、技能、字体、缺项回退及停用恢复。商店公开短版本只能佐证该字段。
+加入新构建前，记录合法取得的目标客户端的 SHA-256 和 `Info.plist` 三项标识，核对 [Unity 加载顺序、IL2CPP 导出、字段类型和签名、字体与文本的调用方和回退路径](../research/upstream-localization/2026-12-19-ios-loader.md)。用对应资源验证独立宿主和双平台产物，并在获得授权后验证真实游戏行为。
 
 ## 本地资源
 
-[`LimbusCNOpenLanguage`](../../src/LimbusCN.h)接受本地 Documents 目录 URL，返回结构有效的 `LimbusCN/LimbusCompany_Data/Lang/LLC_zh-CN` 目录 URL，失败返回 `nil`。使用期间保持目录不变。
+[`LimbusL10nOpenLanguage`](../../src/LimbusL10n.h)接受本地 Documents 目录 URL，读取 `LimbusL10n/config.json`，返回结构有效的 `LimbusL10n/LimbusCompany_Data/Lang/<target>` 目录 URL。失败返回 `nil`。保持资源目录在使用期间不变，请从旧 `Documents/LimbusCN` 手动迁移。
 
-- `Info/version.json` 须含正整数 `version`。`notice` 如存在须为字符串。文本版本独立于游戏构建门禁。
-- `MainUIText.json` 和 `StoryData/1D101A.json` 须含非空 `dataList`。主界面条目使用非空字符串 `id`，剧情条目使用数值 `id`，两者均需字符串 `content`。其他 JSON 须为含 `dataList` 对象数组的 JSON 对象，各类记录可保留不同字段。
-- `Font/Context/ChineseFont.ttf` 须为单字体 TrueType 文件，字体内部表边界和校验和有效，并能由 CoreText 读取中英文抽样字形。
-- Documents 与资源目录链不得为符号链接。语言树允许目录和普通文件，拒绝符号链接、硬链接文件和特殊文件。辅助普通文件计入限额。
-- 语言树最多 16,384 个条目，语言目录下最多 16 层子目录。全部文件合计最多 256 MiB，单文件最多 64 MiB，JSON 单文件最多 8 MiB。
+| 字段 | 接受的值 |
+| --- | --- |
+| `target` | 必填非空字符串，一层目录名。不能含 `..`、`/`、`\`、控制字符或前导 `.` |
+| `font` | 选填字符串，`Lang/<target>/` 内的相对文件路径。各级不能为空、以点开头，也不能含反斜线或控制字符。省略、`null` 或空字符串时无需字体 |
+| `replace` | 选填语言代码字符串，例如 `EN`。接受 2–8 位 ASCII 字母和可选的短横线或下划线分隔子标签。省略、`null` 或空字符串时不限制基础语言。非空值在构建 `1.121.1 (1)` 的当前内置语言接口核实前阻止自动注册。宿主资源入口仍接受配置正确的包 |
 
-结构检查无法确认资源来源、译文语义或覆盖率。历史参考版的[来源与校验值](../research/upstream-localization/2026-12-19-upstream-release-and-ios.md)可用于独立核对。
+- `MainUIText.json` 和 `StoryData/1D101A.json` 须含非空 `dataList`。主界面条目使用非空字符串 `id`，剧情条目使用数值 `id`，两者均需字符串 `content`。其他 JSON 须为含 `dataList` 对象数组的 JSON 对象。
+- `Info/version.json` 可省略。存在时须含正整数 `version`，`notice` 如存在须为字符串。译文版本独立于游戏构建门禁。
+- 配置的字体须为 TrueType `.ttf`（`0x00010000`）或 OpenType CFF `.otf`（`OTTO`），字体表边界及校验和有效，并可由 CoreText 创建字体并读取 `A` 和 `9` 的轮廓。
+- Documents、配置、资源目录链和语言树拒绝符号链接。配置和资源文件必须为单链接普通文件。辅助普通文件计入限额。
+- 语言树最多 16,384 个条目，最多 16 层子目录。文件合计最多 256 MiB，单文件最多 64 MiB，JSON 单文件（含配置）最多 8 MiB。
 
-按名称索引已支持的接口，链接权威模式、声明或生成文档。必要时补充输入、默认值、单位、限制、输出及错误；操作流程放入[指南](../guides/README.md)。
-
-对照实际行为检查典型值、省略输入及拒绝边界。生成文档应在来源处更新。
+结构检查无法确认资源来源、译文语义或覆盖率。历史简中档案的[来源与校验值](../research/upstream-localization/2026-12-19-upstream-release-and-ios.md)可用于独立核对。

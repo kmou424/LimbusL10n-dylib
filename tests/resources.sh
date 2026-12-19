@@ -1,23 +1,60 @@
 #!/bin/sh
 set -eu
-: "${1:?set DOCUMENTS to a directory containing LimbusCN/LimbusCompany_Data}"
-source=$1/LimbusCN/LimbusCompany_Data/Lang/LLC_zh-CN
+: "${1:?set DOCUMENTS to a directory containing LimbusL10n/config.json}"
+config=$1/LimbusL10n/config.json
+target=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["target"])' "$config")
+font_path=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("font") or "")' "$config")
+source=$1/LimbusL10n/LimbusCompany_Data/Lang/$target
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # The standalone host's actual bundle metadata must stop the constructor before resource lookup.
 constructor_log=$(build/host versions 2>&1)
 printf '%s\n' "$constructor_log"
-printf '%s\n' "$constructor_log" | grep -q 'LimbusCN: disabled:'
-if printf '%s\n' "$constructor_log" | grep -Eq 'LimbusCN: (resources rejected|Unity localization unavailable|language registered)'; then
+printf '%s\n' "$constructor_log" | grep -q 'LimbusL10n: disabled:'
+if printf '%s\n' "$constructor_log" | grep -Eq 'LimbusL10n: (resources rejected|active game language unavailable|Unity localization unavailable|language registered)'; then
     exit 1
 fi
-build/host "$1" on
-root=$work/Documents/LimbusCN/LimbusCompany_Data/Lang/LLC_zh-CN
+build/host "$1" on "$target"
 documents=$work/Documents
+config=$documents/LimbusL10n/config.json
+root=$documents/LimbusL10n/LimbusCompany_Data/Lang/es-Test
 mkdir -p "$root"
 # Never mutate the input, even when a parent of the input is a symlink.
 cp -R "$source/." "$root/"
-build/host "$documents" on
+python3 -c 'import json, sys; print(json.dumps({"target": "es-Test", "font": sys.argv[1]}))' "$font_path" > "$config"
+build/host "$documents" on es-Test
+
+mv "$config" "$work/config"
+build/host "$documents" off
+ln -s "$work/config" "$config"
+build/host "$documents" off
+unlink "$config"
+ln "$work/config" "$config"
+build/host "$documents" off
+unlink "$config"
+for body in '[]' '{' '{}' '{"target":""}' '{"target":1}' '{"target":".."}' \
+            '{"target":".hidden"}' '{"target":"bad/dir"}' '{"target":"bad\\dir"}' \
+            '{"target":"es-Test\u0000"}' '{"target":"es-Test","font":"../font.ttf"}' \
+            '{"target":"es-Test","font":"/font.otf"}' '{"target":"es-Test","font":"Font//face.ttf"}' \
+            '{"target":"es-Test","font":"Font\\face.ttf"}' '{"target":"es-Test","font":"font.txt"}' \
+            '{"target":"es-Test","font":false}' '{"target":"es-Test","replace":1}' \
+            '{"target":"es-Test","replace":"EN "}'; do
+    printf '%s' "$body" > "$config"
+    build/host "$documents" off
+done
+if [ -n "$font_path" ]; then
+    mv "$root/$font_path" "$work/optional-font"
+fi
+for body in '{"target":"es-Test"}' '{"target":"es-Test","font":null,"replace":null}' \
+            '{"target":"es-Test","font":"","replace":""}' '{"target":"es-Test","replace":"EN"}'; do
+    printf '%s' "$body" > "$config"
+    build/host "$documents" on es-Test
+done
+if [ -n "$font_path" ]; then
+    mv "$work/optional-font" "$root/$font_path"
+fi
+mv "$work/config" "$config"
+echo 'config path, optional font and replace validation OK'
 
 # Simulate a new text release while preserving the structure and existing IDs.
 python3 - "$root" <<'PY'
@@ -27,7 +64,8 @@ import sys
 
 root = Path(sys.argv[1])
 version_file = root / 'Info/version.json'
-version = json.loads(version_file.read_text(encoding='utf-8-sig'))
+version = json.loads(version_file.read_text(encoding='utf-8-sig')) if version_file.exists() else {'version': 1}
+version_file.parent.mkdir(exist_ok=True)
 version['version'] += 1
 version_file.write_text(json.dumps(version, ensure_ascii=False), encoding='utf-8')
 main_file = root / 'MainUIText.json'
@@ -37,10 +75,10 @@ main_file.write_text(json.dumps(main, ensure_ascii=False), encoding='utf-8')
 PY
 printf '{"dataList":[{"id":1,"content":"新增测试文本"}]}' > "$root/StoryData/AddedTest.json"
 : > "$root/.DS_Store"
-build/host "$documents" on
+build/host "$documents" on es-Test
 echo 'simulated release with changed version, edited translation and extra JSON accepted'
 
-for file in MainUIText.json StoryData/1D101A.json Info/version.json Font/Context/ChineseFont.ttf; do
+for file in MainUIText.json StoryData/1D101A.json ${font_path:+"$font_path"}; do
     mv "$root/$file" "$work/original"
     build/host "$documents" off
     ln -s "$work/original" "$root/$file"
@@ -54,9 +92,9 @@ done
 
 ln -s "$documents" "$work/LinkedDocuments"
 build/host "$work/LinkedDocuments" off
-for directory in LimbusCN LimbusCN/LimbusCompany_Data LimbusCN/LimbusCompany_Data/Lang \
-                 LimbusCN/LimbusCompany_Data/Lang/LLC_zh-CN \
-                 LimbusCN/LimbusCompany_Data/Lang/LLC_zh-CN/StoryData; do
+for directory in LimbusL10n LimbusL10n/LimbusCompany_Data LimbusL10n/LimbusCompany_Data/Lang \
+                 LimbusL10n/LimbusCompany_Data/Lang/es-Test \
+                 LimbusL10n/LimbusCompany_Data/Lang/es-Test/StoryData; do
     mv "$documents/$directory" "$work/original"
     ln -s "$work/original" "$documents/$directory"
     build/host "$documents" off
@@ -87,19 +125,21 @@ printf '{"dataList":[]}' > "$root/MainUIText.json"
 build/host "$documents" off
 mv "$work/original" "$root/MainUIText.json"
 mv "$root/Info/version.json" "$work/original"
+build/host "$documents" on es-Test
 for value in 'true' '0' '-1' '1.5' '"123"'; do
     printf '{"version":%s}' "$value" > "$root/Info/version.json"
     build/host "$documents" off
 done
 mv "$work/original" "$root/Info/version.json"
-font=$root/Font/Context/ChineseFont.ttf
-mv "$font" "$work/original"
-: > "$font"
-build/host "$documents" off
-dd if="$work/original" of="$font" bs=1024 count=1 2>/dev/null
-build/host "$documents" off
-cp "$work/original" "$font"
-python3 - "$font" <<'PY'
+if [ -n "$font_path" ]; then
+    font=$root/$font_path
+    mv "$font" "$work/original"
+    : > "$font"
+    build/host "$documents" off
+    dd if="$work/original" of="$font" bs=1024 count=1 2>/dev/null
+    build/host "$documents" off
+    cp "$work/original" "$font"
+    python3 - "$font" <<'PY'
 from pathlib import Path
 import sys
 
@@ -109,9 +149,11 @@ with Path(sys.argv[1]).open('r+b') as font:
     font.seek(-1, 2)
     font.write(bytes([last[0] ^ 1]))
 PY
-build/host "$documents" off
-mv "$work/original" "$font"
-echo 'invalid JSON, text/version structure, and empty, truncated or corrupted font rejected'
+    build/host "$documents" off
+    mv "$work/original" "$font"
+    echo 'empty, truncated or corrupted font rejected'
+fi
+echo 'invalid JSON and text/version structure rejected'
 
 # The fixtures use sparse files so the byte limits do not require large writes.
 mkfile -n 8388609 "$root/large.json"
@@ -139,9 +181,9 @@ build/host "$documents" off
 rm -r "$root/many"
 echo 'per-file, total-byte, directory-depth and entry-count limits enforced'
 
-mv "$documents/LimbusCN" "$work/disabled"
+mv "$documents/LimbusL10n" "$documents/LimbusCN"
 build/host "$documents" off
-mv "$work/disabled" "$documents/LimbusCN"
-build/host "$documents" on
-build/host "$1" on
+mv "$documents/LimbusCN" "$documents/LimbusL10n"
+build/host "$documents" on es-Test
+build/host "$1" on "$target"
 echo 'disable and restore OK'

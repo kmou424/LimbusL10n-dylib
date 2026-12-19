@@ -1,11 +1,11 @@
-#import "../src/LimbusCN.h"
+#import "../src/LimbusL10n.h"
 #import <stdio.h>
 #import <string.h>
 #import <dlfcn.h>
 #import <time.h>
 
 static int checkGameVersions(void *library) {
-    typeof(&LimbusCNUnsupportedGameReason) reason = dlsym(library, "LimbusCNUnsupportedGameReason");
+    typeof(&LimbusL10nUnsupportedGameReason) reason = dlsym(library, "LimbusL10nUnsupportedGameReason");
     if (!reason) return 4;
     NSString *const game = @"com.ProjectMoon.LimbusCompany";
     NSString *const current = @"1.121.1";
@@ -47,22 +47,26 @@ static int checkGameVersions(void *library) {
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        if (argc != 3 && !(argc == 2 && !strcmp(argv[1], "versions"))) return 2;
-        void *library = dlopen("build/maccatalyst/LimbusCN.dylib", RTLD_NOW | RTLD_LOCAL);
+        BOOL versions = argc == 2 && !strcmp(argv[1], "versions");
+        BOOL reject = argc == 3 && !strcmp(argv[2], "off");
+        BOOL accept = argc == 4 && !strcmp(argv[2], "on");
+        if (!versions && !reject && !accept) return 2;
+        void *library = dlopen("build/maccatalyst/LimbusL10n.dylib", RTLD_NOW | RTLD_LOCAL);
         if (!library) { fprintf(stderr, "%s\n", dlerror()); return 3; }
-        if (argc == 2) return checkGameVersions(library);
+        if (versions) return checkGameVersions(library);
 
-        typeof(&LimbusCNOpenLanguage) openLanguage = dlsym(library, "LimbusCNOpenLanguage");
+        typeof(&LimbusL10nOpenLanguage) openLanguage = dlsym(library, "LimbusL10nOpenLanguage");
         if (!openLanguage) return 4;
         NSURL *documents = [NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];
         uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         NSURL *root = openLanguage(documents);
-        if (!strcmp(argv[2], "off")) {
+        if (reject) {
             if (root) fprintf(stderr, "unexpected activation for %s\n", argv[1]);
             return root ? 5 : 0;
         }
-        NSURL *expected = [documents URLByAppendingPathComponent:@"LimbusCN/LimbusCompany_Data/Lang/LLC_zh-CN"
-                                                      isDirectory:YES];
+        NSURL *languages = [documents URLByAppendingPathComponent:@"LimbusL10n/LimbusCompany_Data/Lang"
+                                                        isDirectory:YES];
+        NSURL *expected = [languages URLByAppendingPathComponent:@(argv[3]) isDirectory:YES];
         if (![root.path isEqualToString:expected.path]) {
             fprintf(stderr, "expected language resources in %s\n", argv[1]);
             return 6;

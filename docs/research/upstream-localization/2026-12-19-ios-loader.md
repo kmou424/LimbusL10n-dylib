@@ -18,7 +18,7 @@
 | `StoryDataParser.GetScriptText` 0x3513c80，`TextDataConverter` 构造函数 0x306004c，RPG 异步加载 0x377c690 | 剧情按 `Get` 和 `IsDataExist` 选择 `CustomDirectory/StoryData/<名称>.json`，不存在时转入基础路径。RPG 读取自定义目录。转换器构造时复制语言结果，过晚注册可能错过已创建的对象。 |
 | `FontManagerScriptableObject.SetFallbackFontsByLanguage` 0x306655c，`TextMeshProLanguageSetter.UpdateTMP` 0x306caac，`ProduceAddOn_TextLanguageSetter.ApplyCustomLocalizeFallback` 0x20ec680 | 前者读取自定义结果。后两处还检查 `IsRunning`，因此缓存注册成功也无法保证所有字体路径启用。 |
 
-[PlayCover 3.1.0 Macho.swift](https://github.com/PlayCover/PlayCover/blob/3.1.0/PlayCover/Utils/Macho.swift) 使用 `PLATFORM_MACCATALYST`。据此选择 Catalyst 宿主。版本及包标识匹配时，[适配代码](../../../src/LimbusCN.m)异步检查资源，在主队列等候已加载的 Unity 和 `Application.isPlaying`，约 16 毫秒一次，最多重试 600 次。通过导出 API 调用字体方法，用 `GetEmptyInited` 的装箱副本配置字体、路径、键及有效标志。已有自定义语言时退出，否则提交到 `_data`，`IsUsing` 复查失败时恢复原结果。未改 `IsRunning`、进程代码、原始文件或磁盘配置。
+[PlayCover 3.1.0 Macho.swift](https://github.com/PlayCover/PlayCover/blob/3.1.0/PlayCover/Utils/Macho.swift) 使用 `PLATFORM_MACCATALYST`。据此选择 Catalyst 宿主。版本及包标识匹配时，调查时的适配代码异步检查资源，在主队列等候已加载的 Unity 和 `Application.isPlaying`，约 16 毫秒一次，最多重试 600 次。通过导出 API 调用字体方法，用 `GetEmptyInited` 的装箱副本配置字体、路径、键及有效标志。已有自定义语言时退出，否则提交到 `_data`，`IsUsing` 复查失败时恢复原结果。未改 `IsRunning`、进程代码、原始文件或磁盘配置。当前入口见[设计索引](../../design/README.md)。
 
 ## 实测与限制
 

@@ -1,4 +1,4 @@
-#import "LimbusCN.h"
+#import "LimbusL10n.h"
 #import <CoreText/CoreText.h>
 #import <dirent.h>
 #import <dlfcn.h>
@@ -10,9 +10,6 @@
 #import <sys/stat.h>
 #import <unistd.h>
 
-static NSString *const language = @"LLC_zh-CN";
-static NSString *const fontPath = @"Font/Context/ChineseFont.ttf";
-
 // Leave headroom for new releases while bounding disk reads, parsing and directory traversal.
 static const unsigned maxEntries = 16384;
 static const unsigned maxDepth = 16;
@@ -21,8 +18,8 @@ static const off_t maxFileBytes = 64 * 1024 * 1024;
 static const off_t maxTotalBytes = 256 * 1024 * 1024;
 static const int directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 
-static NSString *const requiredFiles[] = {
-    @"Info/version.json", @"MainUIText.json", @"StoryData/1D101A.json", fontPath,
+static NSString *const jsonPaths[] = {
+    @"Info/version.json", @"MainUIText.json", @"StoryData/1D101A.json",
 };
 typedef enum { Version, MainText, Story, Font, Other } Resource;
 
@@ -30,6 +27,7 @@ typedef struct {
     unsigned entries;
     unsigned found;
     off_t bytes;
+    NSString * __unsafe_unretained fontPath;
 } ResourceScan;
 
 static NSData *readResource(int parent, const char *name, const struct stat *expected) {
@@ -92,10 +90,10 @@ static uint32_t readBE32(const uint8_t *bytes) {
     return CFSwapInt32BigToHost(value);
 }
 
-static BOOL isTrueTypeFile(NSData *data) {
+static BOOL isOutlineFont(NSData *data, BOOL openType) {
     const uint8_t *bytes = data.bytes;
     size_t size = data.length;
-    if (size < 12 || readBE32(bytes) != 0x00010000) return NO;
+    if (size < 12 || readBE32(bytes) != (openType ? 0x4F54544F : 0x00010000)) return NO;
     unsigned tables = ((unsigned)bytes[4] << 8) | bytes[5];
     size_t directoryEnd = 12 + 16 * tables;
     if (!tables || directoryEnd > size) return NO;
@@ -105,7 +103,7 @@ static BOOL isTrueTypeFile(NSData *data) {
         if (offset < directoryEnd || offset > size || length > size - offset) return NO;
     }
 
-    // The standalone TrueType header includes a checksum adjustment for the entire font.
+    // The standalone SFNT header includes a checksum adjustment for the entire font.
     uint32_t checksum = 0;
     size_t alignedSize = size & ~(size_t)3;
     for (size_t offset = 0; offset < alignedSize; offset += 4) {
@@ -119,8 +117,8 @@ static BOOL isTrueTypeFile(NSData *data) {
     return checksum == 0xB1B0AFBA;
 }
 
-static BOOL isValidFont(NSData *data) {
-    if (!isTrueTypeFile(data)) return NO;
+static BOOL isValidFont(NSData *data, NSString *path) {
+    if (!isOutlineFont(data, [path.pathExtension.lowercaseString isEqualToString:@"otf"])) return NO;
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     if (!provider) return NO;
     CGFontRef face = CGFontCreateWithDataProvider(provider);
@@ -129,13 +127,14 @@ static BOOL isValidFont(NSData *data) {
     CTFontRef font = CTFontCreateWithGraphicsFont(face, 22, NULL, NULL);
     CGFontRelease(face);
     if (!font) return NO;
-    UniChar sample[7];
-    [@"中文简体，A9" getCharacters:sample range:NSMakeRange(0, 7)];
-    CGGlyph glyphs[7];
-    BOOL valid = CTFontGetGlyphsForCharacters(font, sample, glyphs, 7);
-    CGPathRef outline = valid ? CTFontCreatePathForGlyph(font, glyphs[0], NULL) : NULL;
-    valid = outline && !CGPathIsEmpty(outline);
-    if (outline) CGPathRelease(outline);
+    const UniChar sample[] = {'A', '9'};
+    CGGlyph glyphs[2];
+    BOOL valid = CTFontGetGlyphsForCharacters(font, sample, glyphs, 2);
+    for (size_t i = 0; valid && i < 2; ++i) {
+        CGPathRef outline = CTFontCreatePathForGlyph(font, glyphs[i], NULL);
+        valid = outline && !CGPathIsEmpty(outline);
+        if (outline) CGPathRelease(outline);
+    }
     CFRelease(font);
     return valid;
 }
@@ -154,9 +153,11 @@ static NSString *scanEntry(int parent, const char *name, NSString *relative, uns
     }
     const char *extension = strrchr(name, '.');
     BOOL json = extension && !strcasecmp(extension, ".json");
-    Resource resource = Other;
-    for (unsigned i = 0; i < Other; ++i) {
-        if ([path isEqualToString:requiredFiles[i]]) { resource = (Resource)i; break; }
+    Resource resource = [path isEqualToString:scan->fontPath] ? Font : Other;
+    if (json) {
+        for (unsigned i = 0; i < Font; ++i) {
+            if ([path isEqualToString:jsonPaths[i]]) { resource = (Resource)i; break; }
+        }
     }
     if (S_ISDIR(st.st_mode) && !json && resource == Other) {
         if (depth >= maxDepth) return @"resource directories are too deep";
@@ -176,7 +177,7 @@ static NSString *scanEntry(int parent, const char *name, NSString *relative, uns
 
     NSData *data = readResource(parent, name, &st);
     if (!data.length) return [@"empty or unreadable resource: " stringByAppendingString:path];
-    if (resource == Font ? !isValidFont(data) : !isValidJSON(data, resource)) {
+    if (resource == Font ? !isValidFont(data, path) : !isValidJSON(data, resource)) {
         NSString *message = resource == Font ? @"invalid font: " : @"invalid language JSON: ";
         return [message stringByAppendingString:path];
     }
@@ -207,15 +208,79 @@ static NSString *scanDirectory(int fd, NSString *relative, unsigned depth, Resou
     return failure;
 }
 
-static NSURL *openLanguage(NSURL *documents, NSString *__strong *failure) {
+static BOOL isNonemptyString(id value) {
+    return [value isKindOfClass:NSString.class] && [value length] > 0;
+}
+
+static BOOL isSafeComponent(NSString *component) {
+    return isNonemptyString(component) && ![component hasPrefix:@"."] &&
+           ![component containsString:@"/"] && ![component containsString:@"\\"] &&
+           [component rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound &&
+           component.fileSystemRepresentation != NULL;
+}
+
+static BOOL isFontPath(NSString *path) {
+    NSArray<NSString *> *parts = [path componentsSeparatedByString:@"/"];
+    if (parts.count > maxDepth + 1) return NO;
+    for (NSString *part in parts) {
+        if (!isSafeComponent(part)) return NO;
+    }
+    NSString *extension = path.pathExtension.lowercaseString;
+    return [extension isEqualToString:@"ttf"] || [extension isEqualToString:@"otf"];
+}
+
+static NSDictionary *readConfig(int fd) {
+    const char *name = "config.json";
+    struct stat st;
+    if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+        st.st_size <= 0 || st.st_size > maxJSONBytes) return nil;
+    NSData *data = readResource(fd, name, &st);
+    if (!data) return nil;
+    id config = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    return [config isKindOfClass:NSDictionary.class] ? config : nil;
+}
+
+static BOOL readOptionalString(NSDictionary *config, NSString *key, NSString **value) {
+    id raw = config[key];
+    if (!raw || raw == NSNull.null) return YES;
+    if (![raw isKindOfClass:NSString.class]) return NO;
+    if ([raw length]) *value = raw;
+    return YES;
+}
+
+static NSURL *openLanguage(NSURL *documents, NSURL **font, NSString **replace, NSString **failure) {
     const char *path = documents.isFileURL ? documents.fileSystemRepresentation : NULL;
     int fd = path && *path == '/' ? open(path, directoryFlags) : -1;
     if (fd < 0) {
         *failure = @"Documents is missing or is not a local directory";
         return nil;
     }
-    NSURL *root = documents;
-    for (NSString *part in @[@"LimbusCN", @"LimbusCompany_Data", @"Lang", language]) {
+    int configFD = openat(fd, "LimbusL10n", directoryFlags);
+    close(fd);
+    if (configFD < 0) {
+        *failure = @"missing, linked or unreadable LimbusL10n directory";
+        return nil;
+    }
+    fd = configFD;
+    NSDictionary *config = readConfig(fd);
+    NSString *target = config[@"target"], *fontPath = nil, *replaceCode = nil;
+    if (!config) {
+        *failure = @"missing or invalid config.json";
+    } else if (!isSafeComponent(target) || [target containsString:@".."]) {
+        *failure = @"invalid config.json target";
+    } else if (!readOptionalString(config, @"font", &fontPath) || (fontPath && !isFontPath(fontPath))) {
+        *failure = @"invalid config.json font";
+    } else if (!readOptionalString(config, @"replace", &replaceCode) ||
+               (replaceCode && [replaceCode rangeOfString:@"\\A[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*\\z"
+                                                options:NSRegularExpressionSearch].location == NSNotFound)) {
+        *failure = @"invalid config.json replace";
+    }
+    if (*failure) {
+        close(fd);
+        return nil;
+    }
+    NSURL *root = [documents URLByAppendingPathComponent:@"LimbusL10n" isDirectory:YES];
+    for (NSString *part in @[@"LimbusCompany_Data", @"Lang", target]) {
         int child = openat(fd, part.fileSystemRepresentation, directoryFlags);
         close(fd);
         if (child < 0) {
@@ -225,21 +290,27 @@ static NSURL *openLanguage(NSURL *documents, NSString *__strong *failure) {
         fd = child;
         root = [root URLByAppendingPathComponent:part isDirectory:YES];
     }
-    ResourceScan scan = {0};
+    ResourceScan scan = {.fontPath = fontPath};
     *failure = scanDirectory(fd, @"", 0, &scan);
     if (*failure) return nil;
-    for (unsigned i = 0; i < Other; ++i) {
+    for (unsigned i = MainText; i <= Story; ++i) {
         if (!(scan.found & (1U << i))) {
-            *failure = [@"missing required resource: " stringByAppendingString:requiredFiles[i]];
+            *failure = [@"missing required resource: " stringByAppendingString:jsonPaths[i]];
             return nil;
         }
     }
+    if (fontPath && !(scan.found & (1U << Font))) {
+        *failure = [@"missing configured font: " stringByAppendingString:fontPath];
+        return nil;
+    }
+    if (font && fontPath) *font = [root URLByAppendingPathComponent:fontPath isDirectory:NO];
+    if (replace) *replace = replaceCode;
     return root;
 }
 
-NSURL *LimbusCNOpenLanguage(NSURL *documents) {
+NSURL *LimbusL10nOpenLanguage(NSURL *documents) {
     NSString *failure = nil;
-    return openLanguage(documents, &failure);
+    return openLanguage(documents, NULL, NULL, &failure);
 }
 
 static const struct {
@@ -250,11 +321,7 @@ static const struct {
     {@"com.ProjectMoon.LimbusCompany", @"1.121.1", @"1"},
 };
 
-static BOOL isNonemptyString(id value) {
-    return [value isKindOfClass:NSString.class] && [value length] > 0;
-}
-
-NSString *LimbusCNUnsupportedGameReason(id identifier, id version, id build) {
+NSString *LimbusL10nUnsupportedGameReason(id identifier, id version, id build) {
     if (!isNonemptyString(identifier)) return @"missing or invalid CFBundleIdentifier";
     if (!isNonemptyString(version)) return @"missing or invalid CFBundleShortVersionString";
     if (!isNonemptyString(build)) return @"missing or invalid CFBundleVersion";
@@ -275,7 +342,7 @@ typedef void *Ref;
 
 typedef enum { Waiting, Rejected, Active } State;
 
-static State activate(void *handle, NSURL *root) {
+static State activate(void *handle, NSURL *root, NSURL *fontURL) {
     API(Ref, domain_get, void);
     API(Ref, thread_current, void);
     API(Ref, domain_assembly_open, Ref, const char *);
@@ -313,16 +380,14 @@ static State activate(void *handle, NSURL *root) {
     if (!manager || !result) return Rejected;
     Ref data = class_get_field_from_name(manager, "_data");
     Ref usingCustom = class_get_method_from_name(manager, "IsUsing", 0);
-    Ref load = class_get_method_from_name(manager, "TryLoadFont", 5);
     Ref empty = class_get_method_from_name(result, "GetEmptyInited", 0);
     Ref get = class_get_method_from_name(manager, "Get", 0);
     if (!data || !(field_get_flags(data) & 0x10) || class_from_type(field_get_type(data)) != result ||
-        !usingCustom || !load || !empty || !get) return Rejected;
+        !usingCustom || !empty || !get) return Rejected;
     Ref inUse = runtime_invoke(usingCustom, NULL, NULL, &exception);
     if (exception || !inUse || *(bool *)object_unbox(inUse)) return Rejected;
 
-    // Work on a boxed copy. Publish only once both font slots and the full
-    // path are ready. The upstream Title directory is intentionally empty.
+    // Work on a boxed copy. When a font is configured, use it in both slots.
     Ref original = runtime_invoke(get, NULL, NULL, &exception);
     if (exception || !original || object_get_class(original) != result) return Rejected;
     Ref boxed = runtime_invoke(empty, NULL, NULL, &exception);
@@ -334,18 +399,25 @@ static State activate(void *handle, NSURL *root) {
         fields[i] = class_get_field_from_name(result, names[i]);
         if (!fields[i] || (field_get_flags(fields[i]) & 0x10)) return Rejected;
     }
-    Ref path = string_new([root URLByAppendingPathComponent:fontPath].path.UTF8String);
+    if (fontURL) {
+        Ref load = class_get_method_from_name(manager, "TryLoadFont", 5);
+        Ref path = string_new(fontURL.path.UTF8String);
+        if (!load || !path) return Rejected;
+        int pointSize = 78, padding = 5, atlas = 2048;
+        Ref font = NULL;
+        Ref args[] = {path, &pointSize, &padding, &atlas, &font};
+        Ref loaded = runtime_invoke(load, NULL, args, &exception);
+        if (exception || !loaded || !*(bool *)object_unbox(loaded) || !font) return Rejected;
+        field_set_value(boxed, fields[0], font);
+        field_set_value(boxed, fields[1], font);
+    }
     Ref folder = string_new(root.path.UTF8String);
-    Ref key = string_new(language.UTF8String);
-    if (!path || !folder || !key) return Rejected;
-    int pointSize = 78, padding = 5, atlas = 2048;
-    Ref font = NULL;
-    Ref args[] = {path, &pointSize, &padding, &atlas, &font};
-    Ref loaded = runtime_invoke(load, NULL, args, &exception);
-    if (exception || !loaded || !*(bool *)object_unbox(loaded) || !font) return Rejected;
+    Ref key = string_new(root.lastPathComponent.UTF8String);
+    if (!folder || !key) return Rejected;
     bool exists = true;
-    Ref values[] = {font, font, folder, key, &exists};
-    for (int i = 0; i < 5; ++i) field_set_value(boxed, fields[i], values[i]);
+    field_set_value(boxed, fields[2], folder);
+    field_set_value(boxed, fields[3], key);
+    field_set_value(boxed, fields[4], &exists);
     field_static_set_value(data, object_unbox(boxed));
     inUse = runtime_invoke(usingCustom, NULL, NULL, &exception);
     if (!exception && inUse && *(bool *)object_unbox(inUse)) return Active;
@@ -353,41 +425,46 @@ static State activate(void *handle, NSURL *root) {
     return Rejected;
 }
 
-static void start(NSURL *root, unsigned attempts) {
+static void start(NSURL *root, NSURL *font, unsigned attempts) {
     NSString *binary = [NSBundle.mainBundle.privateFrameworksPath
         stringByAppendingPathComponent:@"UnityFramework.framework/UnityFramework"];
     void *handle = dlopen(binary.fileSystemRepresentation, RTLD_NOLOAD | RTLD_LAZY);
-    State state = handle ? activate(handle, root) : Waiting;
+    State state = handle ? activate(handle, root, font) : Waiting;
     if (handle) dlclose(handle);
     if (state == Waiting && attempts) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            start(root, attempts - 1);
+            start(root, font, attempts - 1);
         });
     } else {
-        NSLog(@"LimbusCN: %@", state == Active ? @"language registered" : @"Unity localization unavailable");
+        NSLog(@"LimbusL10n: %@", state == Active ? @"language registered" : @"Unity localization unavailable");
     }
 }
 
 __attribute__((constructor)) static void initializeLanguage(void) {
     @autoreleasepool {
         NSBundle *bundle = NSBundle.mainBundle;
-        NSString *reason = LimbusCNUnsupportedGameReason(
+        NSString *reason = LimbusL10nUnsupportedGameReason(
             bundle.bundleIdentifier, [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
             [bundle objectForInfoDictionaryKey:@"CFBundleVersion"]);
         if (reason) {
-            NSLog(@"LimbusCN: disabled: %@", reason);
+            NSLog(@"LimbusL10n: disabled: %@", reason);
             return;
         }
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
                                                                    inDomains:NSUserDomainMask].firstObject;
-            NSString *failure = nil;
-            NSURL *root = openLanguage(documents, &failure);
+            NSString *failure = nil, *replace = nil;
+            NSURL *font = nil;
+            NSURL *root = openLanguage(documents, &font, &replace, &failure);
             if (!root) {
-                NSLog(@"LimbusCN: resources rejected in Documents/LimbusCN: %@", failure);
+                NSLog(@"LimbusL10n: resources rejected in Documents/LimbusL10n: %@", failure);
                 return;
             }
-            dispatch_async(dispatch_get_main_queue(), ^{ start(root, 600); });
+            if (replace) {
+                NSLog(@"LimbusL10n: active game language unavailable for replace=%@", replace);
+                return;
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{ start(root, font, 600); });
         });
     }
 }

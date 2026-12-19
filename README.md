@@ -1,46 +1,38 @@
-# LimbusCN
+# LimbusL10n-dylib
 
-为 PlayCover 3.1.0 上的《边狱巴士》iOS 1.121.1（构建 1）提供简中本地化 dylib，直接读取都市零协会原版文本和独立字体。需要已有的 dylib 加载环境。
-
-**验证范围**　Apple Silicon 的 Mac Catalyst 测试宿主已加载动态库并读取完整资源。游戏内启动时序、字体回退及各页面显示仍待验证。该版本的 iOS 自定义语言开关固定关闭，部分页面仍受此限制。公开资料和现有静态证据均未确认 iOS 有纯资源导入入口。详见[加载路径与风险](docs/research/upstream-localization/2026-12-19-ios-loader.md)和[纯资源可行性](docs/research/upstream-localization/2026-12-19-ios-resource-only.md)。
+为 PlayCover 3.1.0 上的《边狱巴士》iOS `1.121.1`（构建 `1`）提供自定义语言包加载。需要已有的 dylib 加载环境。支持原有简中资源以及同结构的其他语言包。
 
 ## 构建
 
-在安装完整 Xcode 的 Apple Silicon Mac 上，从仓库根目录运行 `make`。PlayCover 使用 `build/maccatalyst/LimbusCN.dylib`。`build/ios/LimbusCN.dylib` 面向 iOS arm64，不能与 Catalyst 产物互换。两个部署目标均为 15.0。
+在安装完整 Xcode 的 Apple Silicon Mac 上，从仓库根目录运行 `make`。PlayCover 使用 `build/maccatalyst/LimbusL10n.dylib`，iOS arm64 使用 `build/ios/LimbusL10n.dylib`。两个部署目标均为 15.0。
 
 ### 打包
 
-- 在安装完整 Xcode 和 Python 3.7 或更新版本的 Apple Silicon Mac 上，从仓库根目录运行 `make package`，构建并打包两份库。
-- 已有上述两份库时，可在 Linux 或 macOS 上用 Make 和 Python 3.7 或更新版本运行 `make package-only`。默认从 Git 读取当前提交的短哈希作为版本。
+- `make package VERSION=0.1.0` 构建并打包两份库。已有库时，可在 Linux 或 macOS 上运行 `make package-only VERSION=0.1.0`。省略 `VERSION` 时使用 Git 短哈希。
+- `VERSION=0.1.0 python3 scripts/package.py --pack all` 额外打包 `zh-CN`、`zh-Hant`、`es` 和 `pt-BR`。将 `all` 换为单个 ID 可用 `--tag` 指定上游发行标签，默认使用最新发行版。在线打包简中和繁中字体需要 `7zz` 或 `7z`。
+- 离线使用 `--pack <ID> --pack-dir <目录>`。目录内放置原版解压后的语言树和 `THIRD_PARTY_LICENSES/` 下从相应上游标签获取的许可证原件。`--pack all --pack-dir <目录>` 从按 ID 命名的子目录读取。离线模式只打包文本。各包所需文件名、许可哈希和来源见[许可目录](scripts/packs.json)。许可字节变化时重新审核来源后更新目录。
 
-ZIP 写入 `build/packages/LimbusCN-<版本>.zip`。可用 `make package VERSION=0.1.0` 或 `make package-only VERSION=0.1.0` 指定版本，无 Git 元数据时须指定。版本须以英文字母或数字开头，其余字符可使用英文字母、数字、点、短横线和下划线。仅打包时，版本名由调用者负责与输入库对应。
-
-解压后，PlayCover 使用 `PlayCover-MacCatalyst-arm64/LimbusCN.dylib`，iOS 使用 `iOS-arm64/LimbusCN.dylib`。在解压目录运行 `shasum -a 256 -c SHA256SUMS`（macOS）或 `sha256sum -c SHA256SUMS`（Linux）核对两份库，再按 `README.txt` 和下文操作。遇到缺少产物、平台或架构不匹配时，脚本报错退出并保留前次有效 ZIP。
+脚本使用 Python 3.7 或更新版本。基础 ZIP 为 `build/packages/LimbusL10n-dylib-<版本>.zip`，各便携包另加 `-<ID>` 后缀。每份 ZIP 均含两种库、`LICENSE`、`README.txt` 和 `SHA256SUMS`。解压后按平台选用 `PlayCover-MacCatalyst-arm64/LimbusL10n.dylib` 或 `iOS-arm64/LimbusL10n.dylib`，并在解压目录运行 `shasum -a 256 -c SHA256SUMS`（macOS）或 `sha256sum -c SHA256SUMS`（Linux）。便携包省略短小的非关键空 JSON 对象 `{}`，译文文件按原字节打包。脚本逐包原子写入，单包失败时保留该包先前的有效 ZIP。
 
 ## 使用与恢复
 
-1. 退出游戏。保留原语言设置，建议以英文为基础语言。分别获取[零协会 2026121801 文本](https://github.com/LocalizeLimbusCompany/LocalizeLimbusCompany/releases/tag/2026121801)（ZIP 或 7z）和[独立字体](https://raw.githubusercontent.com/LocalizeLimbusCompany/LocalizeLimbusCompany/2026121801/Fonts/LLCCN-Font.7z)。从可信来源获取资源，并按该版本的发布记录核对校验值。[已验证档案的哈希](docs/research/upstream-localization/2026-12-19-upstream-release-and-ios.md)
-2. 将两个档案合并解压到新的空目录 `LimbusCN`，保留各自的 `LimbusCompany_Data` 层级。已有同名目录先移走保留。把完整目录放入游戏容器的 `Documents`，不要写入 `.app`。检查下面的路径，不需要创建 `config.json`。
+1. 退出游戏。将便携包的 `Documents/LimbusL10n` 复制到游戏容器的 `Documents`。手动准备语言包时，将语言目录放在 `Documents/LimbusL10n/LimbusCompany_Data/Lang/` 下，并在 `Documents/LimbusL10n/config.json` 中指定目录名。旧版 `Documents/LimbusCN` 的语言树需自行迁移，并新建配置。已有同名目录先移走备份。
+2. 下面示例选择 `my-pack`，省略 `font` 时使用无自定义字体的注册路径。需要自定义字体时填相对于 `Lang/my-pack/` 的路径，例如 `"font": "Font/Context/MyFont.otf"`。便携包写入 `"replace": "EN"`。当前尚未核实游戏内置语言查询接口，非空 `replace` 会暂停注册。要启用便携包，先确认游戏基础语言为英文，再将该字段删除或改为 `null`。[配置与校验契约](docs/reference/README.md#本地资源)
 
-   ```text
-   Documents/LimbusCN/LimbusCompany_Data/Lang/LLC_zh-CN/
-   ├── MainUIText.json
-   ├── Info/version.json
-   ├── StoryData/1D101A.json
-   └── Font/Context/ChineseFont.ttf
+   ```json
+   {
+     "target": "my-pack"
+   }
    ```
 
-3. 通过已有环境在游戏启动时加载 Catalyst 产物。自动尝试一次注册，无需操作桌面语言菜单。日志 `LimbusCN: language registered` 表示语言管理器确认使用自定义结果。检查主界面、技能说明、剧情与中文标点。游戏运行期间不要移动或编辑资源。
-4. `LimbusCN: disabled:` 表示游戏标识、版本或构建超出支持范围，或缺少必需字段。当前仅启用 `com.ProjectMoon.LimbusCompany` `1.121.1`（构建 `1`）。`resources rejected` 会给出资源失败原因，请按日志检查关键文件、JSON、字体和链接。`Unity localization unavailable` 表示本次未能接入 Unity。若显示不完整、乱码或无法启动，退出后禁用该库，移走自己添加的 `LimbusCN` 目录并重启。
-
-同结构的文本更新和正常译文修改可以通过校验。运行时检查结构、JSON、字体和资源限额，译文覆盖、语义和资源来源仍需独立核对。[资源与游戏版本契约](docs/reference/README.md)
+3. 通过已有环境在游戏启动时加载库。`LimbusL10n: language registered` 表示 Unity 确认了自定义结果。`disabled:` 表示游戏标识、版本或构建未匹配，`resources rejected` 会给出资源失败原因，`active game language unavailable` 表示配置了非空 `replace`，`Unity localization unavailable` 表示 Unity 注册未通过。运行中保持资源不变。出现异常时退出游戏，禁用库，移走自己添加的 `LimbusL10n` 目录并重启。
 
 ## 独立验证
 
-在安装完整 Xcode 和 Python 3.7 或更新版本的 Apple Silicon Mac 上，以临时目录模拟 `Documents`，按上述层级准备资源，运行 `make test DOCUMENTS="/绝对路径/Documents"`。Catalyst 宿主加载动态库并直接调用校验入口，检查游戏版本门禁、原包读取、模拟更新及损坏、缺失、链接、限额和禁用恢复。独立宿主验证覆盖本地校验，iOS 产物验证覆盖构建与平台。Unity 注册和游戏内显示需要真实游戏验证。
+在安装完整 Xcode 的 Apple Silicon Mac 上，以临时目录模拟 `Documents`，按上述层级准备语言包，运行 `make test DOCUMENTS="/绝对路径/Documents"`。Catalyst 宿主加载动态库，检查游戏构建、资源、链接、格式、限额和禁用恢复。离线打包单测为 `python3 -m unittest tests/test_package.py`。游戏启动时序、无字体包注册、渲染及缺失条目回退仍需真实游戏验证。[iOS 静态证据](docs/research/upstream-localization/2026-12-19-ios-loader.md)
 
-[文档索引](docs/README.md) · [方案索引](docs/proposals/README.md) · [开发约定](AGENTS.md)
+## 许可与上游
 
-## 上游与许可
+本项目软件使用 [MIT License](LICENSE)。便携包中的第三方译文和字体适用各自许可，详见归档中的 `THIRD_PARTY_LICENSES/`。简中和繁中译文适用 CC BY-NC-SA 4.0，限非商业用途。归档的更纱黑体适用 SIL OFL 1.1。西语和巴西葡语译文适用 MIT，未单独核实许可的原包字体已省略。Git 仓库仅保留许可、来源和打包规则。[获准的上游项目](docs/proposals/proposed/2026-12-19-limbus-l10n-dylib/proposal.md#获准来源)
 
-感谢[都市零协会](https://github.com/LocalizeLimbusCompany/LocalizeLimbusCompany)和[更纱黑体](https://github.com/be5invis/Sarasa-Gothic)。译文适用 CC BY-NC-SA 4.0，字体适用 SIL OFL 1.1。本项目独立于游戏及译文作者，不分发游戏、译文或字体。详见[许可与来源](docs/research/upstream-localization/README.md)。
+[文档索引](docs/README.md) · [开发约定](AGENTS.md)
